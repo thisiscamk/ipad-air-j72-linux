@@ -26,6 +26,8 @@ retained as a charging fallback until the owner accepts the next-boot evidence.
 
 [Detailed current support and measurements](J72-PROGRESS.md).
 
+[USB cable and powered-hub boot qualification (4 December 2026)](CABLE-BOOT-TEST-20261204.md).
+
 ## How to replicate
 
 1. **Use the exact target.** iPad Air 1 Cellular, iOS 12.5.7 / 16H81;
