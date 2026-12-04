@@ -23,10 +23,12 @@ PRODUCT: iPad4,2
 J71, J71b, J72b and J82 are different targets. Another model needs its own
 resource/firmware/clock review; changing a product string is not a port.
 
-Have iOS charging working before testing. Boot directly from a Pi USB port;
-multiple hub handoffs failed even when the same hub worked for charging.
-After Linux starts and has no host filesystem dependency, move to the tested
-powered port for a separately qualified charging experiment.
+Have iOS charging working before testing. Use a tested USB-A-to-Lightning cable.
+Both available USB-A cables passed direct and powered-hub launch testing; the
+Apple USB-C-to-Lightning cable entered DFU but failed at the Pongo handoff.
+See the [cable qualification](CABLE-BOOT-TEST-20261204.md). For an unqualified
+topology, start direct and move to a separately qualified powered port only
+after Linux has no host-filesystem dependency.
 
 ## 2. Get the reviewed source, not a moving nightly
 
@@ -113,7 +115,7 @@ the host cable after proving the root/desktop is independent of host exports.
 
 ## 6. Measure power before relying on it
 
-Read [the measured policy and failure](J72-PROGRESS.md#charging-measured-results-and-present-failure)
+Read [the measured policy and qualification](J72-PROGRESS.md#charging-autonomous-on-device-qualification)
 and [the reusable profile instructions](code/current/charging/config/j72-charging/README.txt).
 A profile starts `PENDING`. It requires this installation's own physical-source
 rating, descriptors, identity, timing, failure/restoration and net-charge evidence.
@@ -122,8 +124,9 @@ The template does not inherit the owner's qualification.
 Do not enable 1,050 mA on direct Pi power or an unmeasured charger. Start with
 fresh battery data and a charged device, keep tests bounded, and return to iOS
 before depletion. A supervisor timing failure is a stop, not an invitation to
-clear faults or relax watchdog/temperature limits. Linux overnight charging
-is not qualified.
+clear faults or relax watchdog/temperature limits. The replacement on-device
+controller passed on this device, but another source, install or device needs
+its own qualification.
 
 ## 7. Approach internal storage as a separate operation
 
@@ -138,11 +141,11 @@ Measure your own disk, preserve recovery options and approve an exact layout.
 Source patches expose experimental writes but do not make that transaction safe
 or automatic. Normal Orchard install/start services are the integration target.
 
-The working startup here used a RAM recovery followed by the ordinary
-existing-root start request. Direct bare-loader installed launch currently
-fails with a heap error. “Internal root” does not mean fully PC-free startup.
+Current Orchard launches the installed entry repeatably from a connected host:
+the qualified USB-A cable set passed 12/12 direct and powered-hub starts. This
+still is not a PC-free startup; the on-device iOS handoff remains unqualified.
 
-## 8. Speakers and browser testing
+## 8. Speakers, GPU and browser testing
 
 [Audio source/build instructions](code/current/audio/README.md) cover the actual
 48 kHz stereo playback implementation. The matching private A7 SmartIO firmware
@@ -158,6 +161,12 @@ output, a 16 MiB demuxer cache, two decoder threads, fast bilinear scaling and a
 768x1024 window. Full-screen software scaling at 2048x1536 dropped too many frames.
 Safari is an iOS browser, not the Linux test browser.
 
+The J72 A7/G3 kernel and exact G3 Mesa stack have also passed a fenced RAM
+qualification: 1,043 compute/geometry/fragment jobs, zero faults and two
+rendered Omarchy desktop cycles. That package has not yet been persisted into
+the installed root. Keep the normal installed desktop software-rendered until
+a rollback-safe update and natural installed boot prove otherwise.
+
 ## What is not yet a one-command recipe
 
 - A complete, clean-checkout release integrating the latest Orchard, kernel,
@@ -165,7 +174,9 @@ Safari is an iOS browser, not the Linux test browser.
 - Generic per-device private firmware/calibration provisioning for every feature,
   including the A7 audio extractor and complete installed service packaging.
 - A reviewed automatic APFS/GPT resize/install transaction for another iPad.
-- Reliable charging under sustained application pressure and low-battery fallback.
+- Fresh current/reconnect/service-start evidence for charging on the current
+  clean installed release and each new physical power source.
+- The rollback-safe persistent GPU package update and installed-desktop pass.
 - A working iOS-app or PC-free boot path.
 
 Those are real remaining tasks, not implicit private commands the reader is

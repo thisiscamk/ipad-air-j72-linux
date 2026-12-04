@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "updated": "2026-11-16",
+  "updated": "2026-12-04",
   "source_only": true,
   "files": {
     "README.md": "abd5e68605071a271e8d4a919b2c132f7ac350dc37c8060ebb84a5efef81d6ae",
     "VALIDATION.json": "fec1f16b544a078a28e9351dc825841f414c52d2d9d092081f34f86bb6dae499",
     "audio/Makefile": "1295fa6ad6d3b8165111fb6ea1612446219d9729efc7141a988db517f361c1b5",
-    "audio/README.md": "d4bdd82b96da26f935cdc43b403c0a777d20c307610e6a626d80e2e66dbbc35e",
+    "audio/README.md": "54257b35f9520579e9159f5d560e1b0f06ceb900f43673937eabef5879ab736c",
     "audio/apple-sio-core.c": "e2bd5071b203df84a8ee91ffef45f6b340653397b480fe4aaf96fbe1d9003250",
     "audio/apple-sio-dma.c": "32cc825c35625973c430a55abcb6f4f60f12881f909a4dd3f2641fb7e9be93f0",
     "audio/audio.dts": "98512882147e2416f34d617d11e57e9c667158b053389b273a8e1f5c671cb967",
@@ -70,7 +70,8 @@
     "core_source_sha256": "e2bd5071b203df84a8ee91ffef45f6b340653397b480fe4aaf96fbe1d9003250",
     "mca_source_sha256": "7b2eea2e020954406f7ca22fc877b4d220020350cdb8d4f45ce80775a70eb923",
     "firmware_included": false,
-    "fresh_boot_tested": false,
+    "fresh_boot_tested": true,
+    "application_playback_tested": true,
     "headphone_or_capture_tested": false
   },
   "privacy": "Test ECID/boot identifiers are synthetic; firmware and private deployment outputs excluded.",

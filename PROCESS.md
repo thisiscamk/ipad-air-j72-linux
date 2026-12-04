@@ -1,6 +1,6 @@
 # How we reached the installed J72 desktop
 
-Current summary: 7 November 2026. For commands and prerequisites use
+Current summary: 4 December 2026. For commands and prerequisites use
 [the replication guide](QUICKSTART.md); for claims use [current status](J72-PROGRESS.md).
 This summary replaces the original RAM-only narrative; its full text remains
 in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
@@ -23,19 +23,27 @@ in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
 6. **Separate power presence from charging.** The inherited input limit was too
    small. Bounded 425/850/1,050 mA experiments showed progressively improved pack
    current, followed by positive net-charge endurance on one qualified powered
-   hub. Preserve restoration and thermal/timing limits. Later browser pressure
-   stopped supervision; this is an unresolved reliability issue.
+   hub. A host-supervisor read failure led to the on-device autonomous controller,
+   which passed restoration, reconnect and a ten-minute positive-current run.
 7. **Qualify storage before resizing/installing.** Prove recovery access, disk
    inventory, reads and native writes/flushes. Investigate the snapshot/shrink
    limit on the actual device. The owner approved snapshot retirement and shrink;
    approximately 50 GB was freed while iOS remained bootable.
-8. **Use the normal installed-system flow.** Install the native base, boot the
-   existing ext4 root and FAT boot, fix the ASP partition-device integration and
-   confirm PIN login, desktop, Wi-Fi and input. Recovery-to-installed startup
-   works; the direct bare-loader heap failure remains a separate issue.
+8. **Use the normal installed-system flow.** A clean Orchard 0.3.8/Omarchy-A 0.3.6
+   build completed the normal installation with no earlier local J72 storage patch.
+   Current Orchard then launched the installed entry 12/12 times with tested
+   USB-A cables, direct and through the powered hub. iOS remained bootable.
 9. **Bring up audio by layers.** Confirm CS42L81 identity, A7 SmartIO protocol,
    DMA and MCA-v1 clocks/frames, then muted PCM, quiet channel tones and normal
-   PipeWire discovery/playback. Enabled service is not yet a cold-boot result.
+   PipeWire discovery/playback. Fresh-boot application audio and 360p YouTube
+   playback through `yt-dlp` and `mpv` passed.
+10. **Qualify the G3 without guessing board data.** Read the live J72 boot data,
+   retain framework-owned clock/power sequencing, then test the existing A7/G3
+   Mesa path. It retired 1,043 jobs with zero faults and rendered two Omarchy
+   desktop cycles from RAM. Persisting that package is a separate remaining step.
+11. **Keep startup independence separate.** Returning CPU/translation diagnostics
+   and offline launcher safeguards now pass, but no disconnected iOS-to-Omarchy
+   handoff has passed. The launcher remains unarmed and uninstalled.
 
 ## Lessons that save the most time
 

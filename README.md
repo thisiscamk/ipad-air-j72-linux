@@ -1,28 +1,32 @@
 # Omarchy-A on iPad Air 1 Cellular (J72)
 
 Experimental Orchard/Omarchy-A support for **iPad4,2 / J72AP / Apple A7**.
-Current as of **16 November 2026**. The desktop runs from internal storage;
+Current as of **4 December 2026**. The desktop runs from internal storage;
 iOS is retained as a bootable charging fallback.
 
 ## What works now
 
 | Feature | Status |
 | --- | --- |
-| Installed desktop | Internal ext4 root and FAT boot; PIN login, menu and Foot terminal |
+| Install and storage | Normal Orchard install to the released ~50 GB; internal ext4 root and FAT boot; retained iOS APFS remains unmounted and bootable |
+| Computer-assisted start | The installed entry launches through Orchard; tested USB-A cables passed 12/12 direct and powered-hub boots with an 11 s median |
+| Installed desktop | PIN login, Labwc/Omarchy desktop, menu and Foot terminal |
 | Display and input | Portrait display, brightness, touchscreen, Home button and on-screen keyboard |
 | Wi-Fi | Internal BCM43241 connected; HTTPS, SSH and unplugged desktop use demonstrated |
 | Battery reporting | Percentage, voltage, current, temperature and external-power indication |
 | Speaker audio | Both channels heard; PipeWire output and YouTube playback through `mpv` work |
 | Guarded charging | Autonomous on-device charging, restoration and cable reconnect qualified on the powered hub |
+| A7/G3 GPU | Kernel power/ID/render path and the exact G3 Mesa stack passed compute, graphics and two Omarchy desktop render cycles in a fenced RAM qualification |
 
-**Important limits:** startup still needs a computer. The working installed
-startup goes through RAM recovery; direct bare-loader launch has an unresolved
-heap error. Audio startup and audible application playback have passed after a fresh boot.
-The earlier host-supervisor charging timeout is resolved by the qualified
-on-device controller; automatic service startup still needs observation on the
-next natural Omarchy boot. Firefox remains too slow and has exhausted memory,
-but 360p YouTube video with speaker audio works through `yt-dlp` and `mpv`. iOS remains
-retained as a charging fallback until the owner accepts the next-boot evidence.
+**Important limits:** startup still needs a connected computer and a supported
+USB-A-to-Lightning cable. The computer-free iOS launcher is deliberately
+unarmed and not installed while its final handoff is being qualified. The GPU
+result used the exact tested Mesa package from RAM; the installed root remains
+on its older software-rendered package until a rollback-safe update and natural
+installed boot pass. Rotation, sleep/resume, Bluetooth, cameras, microphones,
+headphones and cellular are not claimed. Firefox remains impractical on the
+1 GB system, but 360p YouTube video with speaker audio works through `yt-dlp`
+and `mpv`. iOS remains retained as the charging and recovery fallback.
 
 [Detailed current support and measurements](J72-PROGRESS.md).
 
@@ -32,14 +36,17 @@ retained as a charging fallback until the owner accepts the next-boot evidence.
 
 1. **Use the exact target.** iPad Air 1 Cellular, iOS 12.5.7 / 16H81;
    DFU identity CPID `0x8960`, BDID `0x12`. J72b and other iPads are different
-   devices. The tested host is a Pi 4 running native aarch64 Linux.
+   devices. Native aarch64 Linux on a Pi 4 and x86-64 Omarchy on an iMac have
+   both launched this device.
 2. **Prepare the source.** Clone this repo and follow the
    [replication guide](QUICKSTART.md) and
    [pinned Orchard/kernel build instructions](code/current/README.md).
    Use the checkout's `bin/orchard`, matching 4 KiB kernel/modules and native
    ARM64 host tools. Keep upstream components unchanged except for the stated
    J72 hardware differences.
-3. **Prove RAM boot first.** Use a known data cable directly to the Pi.
+3. **Prove RAM boot first.** Use a known USB-A-to-Lightning data cable directly
+   to the host. The Apple USB-C-to-Lightning cable failed after Pongo on this
+   device even though DFU worked; do not treat DFU enumeration as a boot pass.
    Verify Linux, serial access and a normal return to iOS before adding the
    desktop, native touch and Wi-Fi. Supply your own verified private firmware
    and panel calibration.

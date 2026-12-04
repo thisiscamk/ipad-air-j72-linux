@@ -1,45 +1,61 @@
 # Current J72 status
 
-Updated 20 November 2026. This page supersedes the dated reports; it separates
+Updated 4 December 2026. This page supersedes the dated reports; it separates
 physical-device results from host preparation. [Start guide](QUICKSTART.md).
 
-## Computer-free boot investigation, 17–20 November
+## What changed after 20 November
 
-The computer-free path reaches A7 early Linux execution, but it does not yet
-reach a usable kernel console. RAM-only watchdog checkpoints and bounded
-instruction probes narrowed the current failure to A7 translation-maintenance
-state around the temporary TTBR transition. No storage calls were made by
-these probes.
+- A clean Omarchy-A 0.3.6 image built by Orchard 0.3.8 completed the normal
+  install flow into the released internal-storage space. It needed no earlier
+  local J72 storage, queue or device-tree patch. The bounded Pongo readiness
+  wait was the only host-side adjustment in that run.
+- The install transferred its 726 MiB root at roughly 15–20 MiB/s, finished
+  with no ASP timeout or kernel I/O error, and booted with systemd running and
+  no failed units. Wi-Fi and both speaker channels passed afterward.
+- Current Orchard launched the installed entry 12/12 times with the two tested
+  USB-A-to-Lightning cables, direct and through a powered hub. Median launch
+  time was 11 seconds. The Apple USB-C-to-Lightning cable entered DFU 3/3 but
+  failed at the Pongo handoff 3/3.
+- The A7/G3 kernel path and exact G3 Mesa stack completed 1,043 compute,
+  geometry and fragment jobs with zero faults, then rendered two genuine
+  Labwc/Omarchy desktop cycles. This was a fenced RAM qualification, not an
+  update of the installed root.
 
-An important correction retired several earlier instruction-level conclusions:
-the original watchdog observer executed `dsb sy`, so it could perturb or stall
-at the same maintenance boundary it was intended to measure. The corrected
-observer uses a readback of the watchdog register to complete only that MMIO
-write. Further one-instruction guessing is paused in favor of comparing the
-complete CPU state at the exact final kernel branch on the working tethered and
-computer-free paths.
+## Computer-free boot investigation, through 4 December
 
-m1n1's USB proxy will be retained for all returning register captures, payload
-validation and device-tree work. DFU should be needed only for the final
-one-way entry test or after a terminal hang/reset. Source-only tooling is in
-[`code/boot-debug`](code/boot-debug/); the evidence and compatibility audits
-are in [`history/bringup-20261117-20`](history/bringup-20261117-20/).
+Computer-assisted launch from local storage is repeatable. A launch initiated
+entirely on the iPad is not complete.
 
-Orchard PR 188 now supplies the shared ANS1/ASP driver and normal installer
-plumbing. J72 still needs hardware-qualified A7 device-tree nodes, a verified
-loader-populated firmware reservation and an RTKit protocol-version check
-before any storage probe or install attempt.
+The returning diagnostic path now starts and restores the second A7 CPU,
+captures the CPU0 translation context, and can install, read back and restore a
+private unused translation-table alias. These are nonterminal bring-up results:
+they deliberately return to the proxy and make no storage call. The retained
+iOS watchdog/recovery path has repeatedly returned the device to normal iOS
+after one-way experiments.
+
+An offline launcher implementation also exists: a UIKit client, root launch
+daemon, local Unix socket, exact artifact verification, one-attempt latches and
+fail-closed evidence handling. It is deliberately unarmed, uninstalled and not
+a support claim. The next live discriminator is one returning translation
+sentinel with an explicit publication barrier; only that result may select the
+terminal broadcast-TLBI handoff.
+
+No public package, install instruction or automatic retry is being offered for
+this path. Success still requires one disconnected iOS-to-Omarchy launch,
+Omarchy boot and charging evidence, a later retained-iOS boot and charging
+check, and repeatability evidence before the launcher can be armed.
 
 ## Device and working system
 
 - iPad Air 1 Cellular: iPad4,2, J72AP, A7/S5L8960X, CPID `0x8960`, BDID `0x12`.
 - Retained iOS 12.5.7 / 16H81; Amethyst supplies temporary root SSH when needed.
   Jailbreak root access does not survive a normal restart without reapplication.
-- Installed Omarchy-A with `7.3.0-rc1-j72-pw1-orchard-apple-4k`, 4 KiB pages.
+- Installed Omarchy-A 0.3.6 with `7.3.0-rc1-orchard-apple-4k`, 4 KiB pages.
 - Internal ext4 root and FAT boot, with the original iOS APFS partition retained.
   Approximately 50 GB was released for Linux; the earlier 9 GiB stage is history.
-- Pi-assisted direct USB boot, then the powered hub for the qualified charging
-  tests. The desktop has also worked unplugged after startup.
+- Orchard-assisted USB launch from a Pi and from an x86-64 host. Direct and
+  powered-hub USB-A cable paths are qualified. The desktop has also worked
+  unplugged after startup.
 
 ## Support matrix
 
@@ -48,15 +64,20 @@ before any storage probe or install attempt.
 | Display/brightness | Portrait desktop, menu, terminal and brightness changes confirmed | Software rendering; demanding pages are slow |
 | Touch/Home | Native touch, menu/Home and terminal interaction confirmed | Earlier long-session stops needed recovery; preserve diagnostics |
 | On-screen keyboard | Manual icon and terminal-tap reopening confirmed | Test against the exact desktop/client combination |
-| Storage | Native read/write/flush, installed ext4 root and mounted FAT boot demonstrated | Native bare-loader launch has a heap failure; recovery-to-installed startup is the working route |
+| Storage/install | Native read/write/flush and a normal clean-source Orchard install; ext4 root and FAT boot work while retained APFS stays unmounted | Another device still needs its own measured layout and explicit approval |
+| Computer-assisted start | 12/12 installed-system launches with tested USB-A cables, direct and through the powered hub | Connected host still required; Apple USB-C-to-Lightning failed at Pongo |
 | Wi-Fi | BCM43241 rev 6, association, HTTPS and SSH demonstrated | Private matching firmware and J72 HSIC startup required |
+| USB device | Serial console, NCM networking and SSH demonstrated | Host/device-node policy can affect ACM access; NCM is the reliable fallback |
 | Battery UI | Percentage, current, voltage, temperature and physically qualified external-source reporting | Pack calibration is not established |
 | Guarded charging | On-device autonomous controller sustained +279 to +423 mA, restored on unplug and resumed after reconnect | Service is installed and enabled; verify automatic startup on the next natural Omarchy boot |
 | Charging reconnect | Physical unplug restored 0x02; transitional source/PMIC states stayed stopped; reconnect resumed automatically | Arbitrary sources and other devices are not qualified |
 | Speakers | Both channel tones heard; ALSA, PipeWire/WirePlumber and audible `mpv` playback pass after a fresh boot | Hot-overlay teardown reference warning remains |
 | YouTube/video | 360p H.264/AAC YouTube playback with speaker audio works through `yt-dlp` and `mpv` | Firefox remains too slow; software rendering requires a reduced player window and low-memory settings |
+| A7/G3 GPU | Kernel power/ID/render-node path; exact G3 Mesa completed 1,043 jobs with zero faults and two rendered desktop cycles | Qualified from RAM only; update and verify the installed root before calling the normal desktop GPU-backed |
+| Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
+| Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| PC-free startup | None | No demonstrated iOS-app handoff or standalone startup after shutdown |
+| Computer-free startup | Returning CPU/translation gates and offline fail-closed launcher components pass | No disconnected iOS-app handoff or standalone startup; launcher is unarmed and uninstalled |
 
 ## Charging: autonomous on-device qualification
 
@@ -96,13 +117,30 @@ then produced audible YouTube playback through `yt-dlp` and `mpv`, confirming
 startup and normal application audio. Firefox remains impractical on this 1 GB,
 software-rendered system. Source and build-only instructions: [audio](code/current/audio/README.md).
 
+## GPU: hardware and runtime qualification
+
+The live J72 boot data identifies the G3 as BVNC 1.70.4.3 and matches the A7
+operating-point table already used for J71. The ordinary kernel driver brought
+up the framework-owned clock/power path, read the core identity, created
+`renderD128` and returned to runtime suspend cleanly.
+
+The released Mesa package did not recognize this BVNC. The unchanged A7/G3
+Mesa topic was therefore tested from RAM. Its full ladder completed 133 compute,
+455 geometry and 455 fragment jobs, retired 1,043 jobs with zero faults and no
+live jobs, and produced four stable non-black KMS captures across two genuine
+Omarchy desktop cycles. No J72-specific Mesa change was needed. The remaining
+step is a rollback-safe package update of the installed root and a natural
+installed-desktop verification.
+
 ## Reproducibility scope
 
 [Current source](code/current/README.md) now includes pinned Orchard/kernel
 patch snapshots and reusable Wi-Fi/charging/audio pieces. The older 7.0.12 lab
 code is retained for research, not mixed into the current build.
 
-A clean-checkout build/deploy of the complete installed configuration has not
-been qualified. Private inputs and installation/source-admission gaps are
-listed in the [replication guide](QUICKSTART.md). No single DFU count or promised
-installation duration is justified. Upstream PR status is not a support claim.
+A clean Orchard/Omarchy-A build and normal install have now been qualified on
+this exact device. That is not a generic one-command deployment: per-device
+private inputs, layout measurement, recovery planning, charging qualification
+and the pending persistent GPU package remain explicit gates in the
+[replication guide](QUICKSTART.md). No single DFU count or promised installation
+duration is justified. Upstream PR status is not a support claim.
