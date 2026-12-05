@@ -34,13 +34,15 @@ second CPU can be initialized with the matching translation context, but the
 unchanged post-barrier route still reached its bounded fallback. The retained
 iOS watchdog/recovery path returned the device to normal iOS afterward.
 
-An offline launcher implementation also exists: a UIKit client, root launch
+The fail-closed launcher implementation includes a UIKit client, root launch
 daemon, local Unix socket, exact artifact verification, one-attempt latches and
-fail-closed evidence handling. A bounded observer-free successor was selected,
-but installation preflight found that its reviewed boot asset still named an
-older installed root and kernel. The temporary iOS package was removed before
-the Linux evidence package or one-shot launch ran. That package pair is retired;
-a corrected current-root candidate and a new review chain are required.
+durable evidence handling. The first reviewed package pair was retired after
+preflight found that its boot asset named an older installed root and kernel.
+A corrected current-root successor and review chain now exist. Its
+qualification-only iOS package is installed and byte-verified, while the
+matching Linux evidence package still awaits guarded recovery delivery. The
+iOS worker is temporarily disabled so an accidental tap cannot consume the
+single attempt before that Linux evidence path is present.
 
 No public package, install instruction or automatic retry is being offered for
 this path. Success still requires one disconnected iOS-to-Omarchy launch,
@@ -79,7 +81,7 @@ check, and repeatability evidence before the launcher can be armed.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Returning CPU/translation gates and offline fail-closed launcher components pass | No disconnected iOS-app handoff or standalone startup; launcher is unarmed and uninstalled |
+| Computer-free startup | Returning CPU/translation gates pass; corrected qualification-only iOS package is installed and byte-verified | Linux evidence package and one disconnected handoff still pending; worker temporarily disabled; production launcher unarmed and uninstalled |
 
 ## Charging: autonomous on-device qualification
 

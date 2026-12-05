@@ -19,10 +19,13 @@ iOS is retained as a bootable charging fallback.
 | A7/G3 GPU | Installed Mesa and the current kernel passed probe, compute, checked-triangle rendering, clean runtime suspend and a normal Labwc/Quickshell desktop frame |
 
 **Important limits:** startup still needs a connected computer and a supported
-USB-A-to-Lightning cable. The computer-free iOS launcher is deliberately
-unarmed and not installed while its final handoff is being qualified. The GPU
-package is now installed and verified through the supported computer-assisted
-start path; this does not make computer-free startup complete. Rotation,
+USB-A-to-Lightning cable. A qualification-only current-root iOS launcher is
+installed and byte-verified, but its worker is temporarily disabled until the
+matching Linux evidence package is delivered through the guarded recovery
+path. No disconnected launch has run, and the later production launcher
+remains unarmed and uninstalled. The GPU package is installed and verified
+through the supported computer-assisted start path; this does not make
+computer-free startup complete. Rotation,
 sleep/resume, Bluetooth, cameras, microphones,
 headphones and cellular are not claimed. Firefox remains impractical on the
 1 GB system, but 360p YouTube video with speaker audio works through `yt-dlp`
