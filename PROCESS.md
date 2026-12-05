@@ -1,6 +1,6 @@
 # How we reached the installed J72 desktop
 
-Current summary: 4 December 2026. For commands and prerequisites use
+Current summary: 5 December 2026. For commands and prerequisites use
 [the replication guide](QUICKSTART.md); for claims use [current status](J72-PROGRESS.md).
 This summary replaces the original RAM-only narrative; its full text remains
 in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
@@ -39,8 +39,9 @@ in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
    playback through `yt-dlp` and `mpv` passed.
 10. **Qualify the G3 without guessing board data.** Read the live J72 boot data,
    retain framework-owned clock/power sequencing, then test the existing A7/G3
-   Mesa path. It retired 1,043 jobs with zero faults and rendered two Omarchy
-   desktop cycles from RAM. Persisting that package is a separate remaining step.
+   Mesa path. It retired 1,043 jobs with zero faults in RAM. After a rollback-safe
+   package update, the installed root independently passed probe, compute,
+   checked-triangle rendering and a normal Labwc/Quickshell desktop frame.
 11. **Keep startup independence separate.** Returning CPU/translation diagnostics
    and offline launcher safeguards now pass, but no disconnected iOS-to-Omarchy
    handoff has passed. The launcher remains unarmed and uninstalled.

@@ -1,7 +1,7 @@
 # Omarchy-A on iPad Air 1 Cellular (J72)
 
 Experimental Orchard/Omarchy-A support for **iPad4,2 / J72AP / Apple A7**.
-Current as of **4 December 2026**. The desktop runs from internal storage;
+Current as of **5 December 2026**. The desktop runs from internal storage;
 iOS is retained as a bootable charging fallback.
 
 ## What works now
@@ -16,14 +16,14 @@ iOS is retained as a bootable charging fallback.
 | Battery reporting | Percentage, voltage, current, temperature and external-power indication |
 | Speaker audio | Both channels heard; PipeWire output and YouTube playback through `mpv` work |
 | Guarded charging | Autonomous on-device charging, restoration and cable reconnect qualified on the powered hub |
-| A7/G3 GPU | Kernel power/ID/render path and the exact G3 Mesa stack passed compute, graphics and two Omarchy desktop render cycles in a fenced RAM qualification |
+| A7/G3 GPU | Installed Mesa and the current kernel passed probe, compute, checked-triangle rendering, clean runtime suspend and a normal Labwc/Quickshell desktop frame |
 
 **Important limits:** startup still needs a connected computer and a supported
 USB-A-to-Lightning cable. The computer-free iOS launcher is deliberately
 unarmed and not installed while its final handoff is being qualified. The GPU
-result used the exact tested Mesa package from RAM; the installed root remains
-on its older software-rendered package until a rollback-safe update and natural
-installed boot pass. Rotation, sleep/resume, Bluetooth, cameras, microphones,
+package is now installed and verified through the supported computer-assisted
+start path; this does not make computer-free startup complete. Rotation,
+sleep/resume, Bluetooth, cameras, microphones,
 headphones and cellular are not claimed. Firefox remains impractical on the
 1 GB system, but 360p YouTube video with speaker audio works through `yt-dlp`
 and `mpv`. iOS remains retained as the charging and recovery fallback.

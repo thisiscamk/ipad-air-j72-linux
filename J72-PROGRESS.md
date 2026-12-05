@@ -1,6 +1,6 @@
 # Current J72 status
 
-Updated 4 December 2026. This page supersedes the dated reports; it separates
+Updated 5 December 2026. This page supersedes the dated reports; it separates
 physical-device results from host preparation. [Start guide](QUICKSTART.md).
 
 ## What changed after 20 November
@@ -16,29 +16,31 @@ physical-device results from host preparation. [Start guide](QUICKSTART.md).
   USB-A-to-Lightning cables, direct and through a powered hub. Median launch
   time was 11 seconds. The Apple USB-C-to-Lightning cable entered DFU 3/3 but
   failed at the Pongo handoff 3/3.
-- The A7/G3 kernel path and exact G3 Mesa stack completed 1,043 compute,
-  geometry and fragment jobs with zero faults, then rendered two genuine
-  Labwc/Omarchy desktop cycles. This was a fenced RAM qualification, not an
-  update of the installed root.
+- The A7/G3 kernel path and exact G3 Mesa stack first completed 1,043 compute,
+  geometry and fragment jobs with zero faults in a fenced RAM qualification.
+  The rollback-safe Mesa update was then installed. From the installed root,
+  independent pre-desktop and Labwc/Quickshell passes completed probe, compute
+  and checked-triangle rendering with zero faults and a fresh desktop frame.
 
-## Computer-free boot investigation, through 4 December
+## Computer-free boot investigation, through 5 December
 
 Computer-assisted launch from local storage is repeatable. A launch initiated
 entirely on the iPad is not complete.
 
-The returning diagnostic path now starts and restores the second A7 CPU,
-captures the CPU0 translation context, and can install, read back and restore a
-private unused translation-table alias. These are nonterminal bring-up results:
-they deliberately return to the proxy and make no storage call. The retained
-iOS watchdog/recovery path has repeatedly returned the device to normal iOS
-after one-way experiments.
+The returning diagnostic path starts and restores the second A7 CPU, captures
+the CPU0 translation context, and can install, read back and restore a private
+unused translation-table alias. A later terminal discriminator proved that the
+second CPU can be initialized with the matching translation context, but the
+unchanged post-barrier route still reached its bounded fallback. The retained
+iOS watchdog/recovery path returned the device to normal iOS afterward.
 
 An offline launcher implementation also exists: a UIKit client, root launch
 daemon, local Unix socket, exact artifact verification, one-attempt latches and
-fail-closed evidence handling. It is deliberately unarmed, uninstalled and not
-a support claim. The next live discriminator is one returning translation
-sentinel with an explicit publication barrier; only that result may select the
-terminal broadcast-TLBI handoff.
+fail-closed evidence handling. A bounded observer-free successor was selected,
+but installation preflight found that its reviewed boot asset still named an
+older installed root and kernel. The temporary iOS package was removed before
+the Linux evidence package or one-shot launch ran. That package pair is retired;
+a corrected current-root candidate and a new review chain are required.
 
 No public package, install instruction or automatic retry is being offered for
 this path. Success still requires one disconnected iOS-to-Omarchy launch,
@@ -61,7 +63,7 @@ check, and repeatability evidence before the launcher can be armed.
 
 | Feature | Physical evidence | Remaining limitation |
 | --- | --- | --- |
-| Display/brightness | Portrait desktop, menu, terminal and brightness changes confirmed | Software rendering; demanding pages are slow |
+| Display/brightness | Portrait desktop, menu, terminal and brightness changes confirmed; Labwc uses the installed PowerVR stack | Demanding pages remain constrained by 1 GB RAM |
 | Touch/Home | Native touch, menu/Home and terminal interaction confirmed | Earlier long-session stops needed recovery; preserve diagnostics |
 | On-screen keyboard | Manual icon and terminal-tap reopening confirmed | Test against the exact desktop/client combination |
 | Storage/install | Native read/write/flush and a normal clean-source Orchard install; ext4 root and FAT boot work while retained APFS stays unmounted | Another device still needs its own measured layout and explicit approval |
@@ -72,8 +74,8 @@ check, and repeatability evidence before the launcher can be armed.
 | Guarded charging | On-device autonomous controller sustained +279 to +423 mA, restored on unplug and resumed after reconnect | Service is installed and enabled; verify automatic startup on the next natural Omarchy boot |
 | Charging reconnect | Physical unplug restored 0x02; transitional source/PMIC states stayed stopped; reconnect resumed automatically | Arbitrary sources and other devices are not qualified |
 | Speakers | Both channel tones heard; ALSA, PipeWire/WirePlumber and audible `mpv` playback pass after a fresh boot | Hot-overlay teardown reference warning remains |
-| YouTube/video | 360p H.264/AAC YouTube playback with speaker audio works through `yt-dlp` and `mpv` | Firefox remains too slow; software rendering requires a reduced player window and low-memory settings |
-| A7/G3 GPU | Kernel power/ID/render-node path; exact G3 Mesa completed 1,043 jobs with zero faults and two rendered desktop cycles | Qualified from RAM only; update and verify the installed root before calling the normal desktop GPU-backed |
+| YouTube/video | 360p H.264/AAC YouTube playback with speaker audio works through `yt-dlp` and `mpv` | Firefox remains too slow; the tested player still uses conservative low-memory settings |
+| A7/G3 GPU | Installed Mesa and current kernel passed probe, 32/32 compute, checked-triangle rendering and Labwc/Quickshell desktop verification; fault/live-job state returned cleanly to suspend | Experimental, non-conformant Vulkan path; 1 GB RAM remains a practical limit |
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
@@ -114,8 +116,8 @@ suspended when idle. No microphone or headphone result is claimed.
 
 Audio was installed and enabled on the development iPad. A fresh Omarchy boot
 then produced audible YouTube playback through `yt-dlp` and `mpv`, confirming
-startup and normal application audio. Firefox remains impractical on this 1 GB,
-software-rendered system. Source and build-only instructions: [audio](code/current/audio/README.md).
+startup and normal application audio. Firefox remains impractical on this 1 GB
+system. Source and build-only instructions: [audio](code/current/audio/README.md).
 
 ## GPU: hardware and runtime qualification
 
@@ -125,12 +127,19 @@ up the framework-owned clock/power path, read the core identity, created
 `renderD128` and returned to runtime suspend cleanly.
 
 The released Mesa package did not recognize this BVNC. The unchanged A7/G3
-Mesa topic was therefore tested from RAM. Its full ladder completed 133 compute,
-455 geometry and 455 fragment jobs, retired 1,043 jobs with zero faults and no
-live jobs, and produced four stable non-black KMS captures across two genuine
-Omarchy desktop cycles. No J72-specific Mesa change was needed. The remaining
-step is a rollback-safe package update of the installed root and a natural
-installed-desktop verification.
+Mesa topic was therefore qualified from RAM first. Its full ladder completed
+133 compute, 455 geometry and 455 fragment jobs, retired 1,043 jobs with zero
+faults and no live jobs, and produced four stable non-black KMS captures across
+two genuine Omarchy desktop cycles. No J72-specific Mesa change was needed.
+
+The same reviewed Mesa package was then installed with rollback captured. A
+later computer-assisted start of that installed root passed two independent
+gates: before the desktop and again with normal Labwc/Quickshell running, the
+PowerVR A7 device enumerated, 32/32 compute values matched, all checked triangle
+pixels matched, fault/live-job counts returned to zero and runtime PM suspended.
+Labwc mapped the installed PowerVR ICD and a fresh 2048x1536 frame was non-black
+and non-uniform. This qualifies the installed GPU desktop; it does not qualify
+computer-free startup or make the experimental Vulkan implementation conformant.
 
 ## Reproducibility scope
 
@@ -141,6 +150,6 @@ code is retained for research, not mixed into the current build.
 A clean Orchard/Omarchy-A build and normal install have now been qualified on
 this exact device. That is not a generic one-command deployment: per-device
 private inputs, layout measurement, recovery planning, charging qualification
-and the pending persistent GPU package remain explicit gates in the
+and the experimental GPU/runtime constraints remain explicit gates in the
 [replication guide](QUICKSTART.md). No single DFU count or promised installation
 duration is justified. Upstream PR status is not a support claim.

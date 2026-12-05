@@ -153,19 +153,22 @@ is still required. Unchanged PipeWire/WirePlumber discovers the resulting card.
 The enabled development service has passed a fresh Omarchy boot and audible
 application playback.
 
-Firefox remains unsuitable for YouTube on this 1 GB software-rendered device: it
+Firefox remains unsuitable for YouTube on this 1 GB device: it
 ran out of memory and remained slow after low-memory tuning. Direct playback is
 qualified instead: Arch `yt-dlp` feeding `mpv` played a combined 360p H.264/AAC
 YouTube stream with speaker audio. The tested `mpv` setup used the `wlshm` video
 output, a 16 MiB demuxer cache, two decoder threads, fast bilinear scaling and a
-768x1024 window. Full-screen software scaling at 2048x1536 dropped too many frames.
+768x1024 window. Full-screen scaling at 2048x1536 dropped too many frames.
 Safari is an iOS browser, not the Linux test browser.
 
-The J72 A7/G3 kernel and exact G3 Mesa stack have also passed a fenced RAM
+The J72 A7/G3 kernel and exact G3 Mesa stack first passed a fenced RAM
 qualification: 1,043 compute/geometry/fragment jobs, zero faults and two
-rendered Omarchy desktop cycles. That package has not yet been persisted into
-the installed root. Keep the normal installed desktop software-rendered until
-a rollback-safe update and natural installed boot prove otherwise.
+rendered Omarchy desktop cycles. The reviewed package was then installed with
+rollback captured. A later computer-assisted installed-root boot passed probe,
+32/32 compute, checked-triangle rendering and a normal Labwc/Quickshell desktop
+frame, with clean fault/live-job state and runtime suspend. Treat the Vulkan
+implementation as experimental and non-conformant, and keep the 1 GB memory
+limit in mind.
 
 ## What is not yet a one-command recipe
 
@@ -176,7 +179,6 @@ a rollback-safe update and natural installed boot prove otherwise.
 - A reviewed automatic APFS/GPT resize/install transaction for another iPad.
 - Fresh current/reconnect/service-start evidence for charging on the current
   clean installed release and each new physical power source.
-- The rollback-safe persistent GPU package update and installed-desktop pass.
 - A working iOS-app or PC-free boot path.
 
 Those are real remaining tasks, not implicit private commands the reader is
