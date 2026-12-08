@@ -47,7 +47,8 @@ in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
    enforce one-shot use, and recover automatically to retained iOS. Clean
    disconnected attempts have bounded the remaining failure to the final
    staged-bootloader transfer, but Linux has not yet appeared. A minimal
-   successor is prepared offline; no production launcher is armed.
+   successor is installed, preflighted and unused, ready for one attended
+   attempt; no production launcher is armed.
 
 ## Lessons that save the most time
 

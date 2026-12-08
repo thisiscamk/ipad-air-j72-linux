@@ -39,10 +39,12 @@ The latest clean attempt remained free of observer traffic for three minutes,
 never exposed Linux, and returned automatically to iOS. Durable timing placed
 the reset before the first staged-bootloader checkpoint. A comparison with the
 known USB boot path showed that one attempted successor changed both the entry
-form and stack selection, so it was not an isolated test. The next offline
+form and stack selection, so it was not an isolated test. The next isolated
 successor changes only the link-register entry form and preserves the known
-stack, register, cache, watchdog and payload state; it has passed focused and
-independent-reproduction checks but has not yet run on the device.
+stack, register, cache, watchdog and payload state. It passed focused and
+independent-reproduction checks, was packaged and installed without launch,
+and passed disconnected preflight with its one attempt still unused. It is
+ready for one attended test but has not yet run.
 
 No public package, install instruction or automatic retry is being offered for
 this path. Success still requires one disconnected iOS-to-Omarchy launch,
@@ -80,7 +82,7 @@ check, and repeatability evidence before a production launcher can be armed.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery | No attempt has reached Linux; failure is bounded to the final staged-bootloader transfer; isolated successor remains to be packaged and tested; no production launcher |
+| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; isolated successor is installed, preflighted and unused | No attempt has reached Linux; failure is bounded to the final staged-bootloader transfer; one attended successor test remains; no production launcher |
 
 ## Charging: autonomous on-device qualification
 

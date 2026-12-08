@@ -24,8 +24,9 @@ has now driven multiple one-shot, fully disconnected handoff experiments from
 the installed root. The launcher preparation, local payload staging, bounded
 watchdogs and automatic return to retained iOS work, but none of those attempts
 has reached Linux. Timing evidence currently bounds the remaining failure to
-the final transfer into the staged Apple bootloader; the next isolated
-successor is being prepared offline. There is no production launcher or public
+the final transfer into the staged Apple bootloader. The next isolated
+successor is installed, passed disconnected preflight and remains unused,
+ready for one attended attempt. There is no production launcher or public
 installation package yet. The GPU package is installed and verified through
 the supported computer-assisted start path; this does not make computer-free
 startup complete. Rotation,
