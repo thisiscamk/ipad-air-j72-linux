@@ -61,8 +61,17 @@ service-start verification race was resolved by read-only verification of the
 exact installed state, without reinstalling. Disconnected preflight confirms
 the worker is healthy, USB is absent, no host boot process is running, the
 one-shot was unused and no post-tap network dependency existed. The attended
-attempt is now in progress, with no classified outcome. This preparation is
-not a Linux or computer-free boot result.
+attempt then ran once. A 180.000-second network-silent window contained no
+local-subnet operation; its one later Linux probe was unreachable, and retained
+iOS recovered automatically.
+
+Read-only evidence shows both sides of the first-allocation checkpoint, then
+the transition into staging. All 12 staged bootloader regions were owned,
+published, retained and verified; bridge, hook and sleep entry also completed.
+There is no worker-return record after sleep. This proves the first allocation
+succeeded and shows that the shorter prior journal was state-dependent, but it
+does not prove Linux execution. This exact successor is retired. The next
+bounded investigation is post-sleep transfer/return evidence, not allocation.
 
 No public package, install instruction or automatic retry is being offered for
 this path. Success still requires one disconnected iOS-to-Omarchy launch,
@@ -100,7 +109,7 @@ check, and repeatability evidence before a production launcher can be armed.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; first-allocation checkpoint attempt is in progress | No attempt has reached Linux; current outcome is unclassified; no production launcher |
+| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; first allocation and all 12 staged regions now pass | No attempt has reached Linux; latest successor is retired and post-sleep transfer/return remains under investigation; no production launcher |
 
 ## Charging: autonomous on-device qualification
 

@@ -50,9 +50,10 @@ in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
    once: durable state reached payload entry, the clean observer found no
    Linux, and retained iOS recovered automatically. That attempt is retired;
    bounded offline diagnosis selected the first payload allocation as the next
-   checkpoint. A successor that changes only this evidence is installed,
-   preflighted and now in one attended attempt whose outcome is unclassified.
-   No production launcher is armed.
+   checkpoint. Its one attended successor proved that allocation and all staged
+   regions completed before sleep; Linux remained absent and retained iOS
+   recovered. The attempt is retired, and the next bounded investigation is
+   post-sleep transfer/return evidence. No production launcher is armed.
 
 ## Lessons that save the most time
 

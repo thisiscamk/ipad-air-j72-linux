@@ -2,11 +2,10 @@
 
 Updated 8 December 2026. [Current support matrix](J72-PROGRESS.md).
 
-1. **Computer-free startup:** classify the attended first-allocation checkpoint
-   attempt now in progress. Its successor preserves the retired
-   boot path and adds only evidence at the next bounded boundary. The
-   disconnected one-shot launcher, payload staging and retained-iOS recovery
-   already pass, but Linux has not appeared. After the first Linux pass,
+1. **Computer-free startup:** bound the post-sleep transfer/return path and
+   build only an evidence-justified successor. First allocation, all staged
+   bootloader regions, the bridge/hook and sleep entry now pass; retained-iOS
+   recovery still works, but Linux has not appeared. After the first Linux pass,
    qualify Omarchy boot/charging, later retained-iOS boot/charging and
    repeatability before arming a production launcher.
 2. **Power on the current clean install:** retain the qualified autonomous policy,

@@ -28,10 +28,12 @@ a clean disconnected test: its payload entry was recorded, Linux did not
 appear, and retained iOS recovered automatically. That exact attempt is retired
 and will not be repeated unchanged. A bounded successor adds only before/after
 evidence around the first payload allocation while preserving the same boot
-path. It was installed and passed disconnected preflight with its one-shot
-unused. That attended attempt is currently in progress and has no
-classified outcome yet. There is no production launcher or public
-installation package yet. The GPU package is installed and verified through
+path. Its one attended attempt proved that allocation completed and that every
+staged bootloader region was retained and verified before the sleep handoff.
+Linux still did not appear, and retained iOS recovered automatically. That
+successor is retired; the next investigation is bounded to post-sleep
+transfer/return evidence. There is no production launcher or public installation
+package yet. The GPU package is installed and verified through
 the supported computer-assisted start path; this does not make computer-free
 startup complete. Rotation,
 sleep/resume, Bluetooth, cameras, microphones,

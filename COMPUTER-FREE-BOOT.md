@@ -16,11 +16,15 @@ exact readback, one-shot enforcement, bounded watchdog recovery and automatic
 return to retained iOS. The last completed attempt reached the payload entry
 record but did not expose Linux. Its exact build is retired.
 
-The current diagnostic successor preserves that boot path and adds only durable
-evidence immediately before and after its first payload allocation. It passed
-offline tests, independent reproduction, installation and disconnected
-preflight. One attended attempt is in progress; its outcome is unknown here.
-This is **not** computer-free boot success.
+The next diagnostic successor preserved that boot path and added only durable
+evidence immediately before and after its first payload allocation. Its single
+attended attempt recorded both checkpoints, then staging and verification of
+all 12 bootloader regions, followed by bridge, hook and sleep entry. No worker
+return was recorded after sleep. A 180.000-second network-silent window was
+followed by one unreachable Linux probe, and retained iOS recovered
+automatically. This proves allocation was not the blocker; it is **not**
+computer-free boot success. The exact successor is retired, and investigation
+has moved to post-sleep transfer/return evidence.
 
 ## Architecture
 
