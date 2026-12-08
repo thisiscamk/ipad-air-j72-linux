@@ -1,12 +1,13 @@
 # Remaining work
 
-Updated 5 December 2026. [Current support matrix](J72-PROGRESS.md).
+Updated 8 December 2026. [Current support matrix](J72-PROGRESS.md).
 
-1. **Computer-free startup:** rebuild the observer-free handoff package against
-   the exact current installed root/kernel, repeat the hash-bound review chain,
-   then qualify one disconnected iOS-to-Omarchy launch and both operating
-   systems' boot/charging recovery. Keep the launcher unarmed until the full
-   chain passes.
+1. **Computer-free startup:** package and test the isolated link-register-only
+   successor against the exact installed root/kernel. The disconnected
+   one-shot launcher, payload staging and retained-iOS recovery already pass;
+   the final staged-bootloader transfer does not. After the first Linux pass,
+   qualify Omarchy boot/charging, later retained-iOS boot/charging and
+   repeatability before arming a production launcher.
 2. **Power on the current clean install:** retain the qualified autonomous policy,
    verify automatic startup and collect fresh positive-current, restoration and
    reconnect evidence on the current release before unattended use.

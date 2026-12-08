@@ -1,6 +1,6 @@
 # How we reached the installed J72 desktop
 
-Current summary: 5 December 2026. For commands and prerequisites use
+Current summary: 8 December 2026. For commands and prerequisites use
 [the replication guide](QUICKSTART.md); for claims use [current status](J72-PROGRESS.md).
 This summary replaces the original RAM-only narrative; its full text remains
 in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
@@ -42,9 +42,12 @@ in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
    Mesa path. It retired 1,043 jobs with zero faults in RAM. After a rollback-safe
    package update, the installed root independently passed probe, compute,
    checked-triangle rendering and a normal Labwc/Quickshell desktop frame.
-11. **Keep startup independence separate.** Returning CPU/translation diagnostics
-   and offline launcher safeguards now pass, but no disconnected iOS-to-Omarchy
-   handoff has passed. The launcher remains unarmed and uninstalled.
+11. **Keep startup independence separate.** The guarded Boot Omarchy client and
+   local worker now stage and verify the exact payload without a computer,
+   enforce one-shot use, and recover automatically to retained iOS. Clean
+   disconnected attempts have bounded the remaining failure to the final
+   staged-bootloader transfer, but Linux has not yet appeared. A minimal
+   successor is prepared offline; no production launcher is armed.
 
 ## Lessons that save the most time
 

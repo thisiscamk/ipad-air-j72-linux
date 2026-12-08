@@ -1,6 +1,6 @@
 # Current J72 status
 
-Updated 5 December 2026. This page supersedes the dated reports; it separates
+Updated 8 December 2026. This page supersedes the dated reports; it separates
 physical-device results from host preparation. [Start guide](QUICKSTART.md).
 
 ## What changed after 20 November
@@ -22,38 +22,37 @@ physical-device results from host preparation. [Start guide](QUICKSTART.md).
   independent pre-desktop and Labwc/Quickshell passes completed probe, compute
   and checked-triangle rendering with zero faults and a fresh desktop frame.
 
-## Computer-free boot investigation, through 5 December
+## Computer-free boot investigation, through 8 December
 
 Computer-assisted launch from local storage is repeatable. A launch initiated
 entirely on the iPad is not complete.
 
-The returning diagnostic path starts and restores the second A7 CPU, captures
-the CPU0 translation context, and can install, read back and restore a private
-unused translation-table alias. A later terminal discriminator proved that the
-second CPU can be initialized with the matching translation context, but the
-unchanged post-barrier route still reached its bounded fallback. The retained
-iOS watchdog/recovery path returned the device to normal iOS afterward.
+The fail-closed launcher now includes the **Boot Omarchy** UIKit client, a local
+privileged worker, exact artifact verification, one-attempt latches, durable
+evidence and bounded recovery. It prepares all payload regions on the iPad;
+after the user starts an attempt, the disconnected path has no network or host
+dependency. Repeated single-use tests have verified allocation, publication,
+readback, the sleep hook and automatic recovery into retained iOS. They have
+also retired several concrete hypotheses without repeating unchanged payloads.
 
-The fail-closed launcher implementation includes a UIKit client, root launch
-daemon, local Unix socket, exact artifact verification, one-attempt latches and
-durable evidence handling. The first reviewed package pair was retired after
-preflight found that its boot asset named an older installed root and kernel.
-A corrected current-root successor and review chain now exist. Its
-qualification-only iOS package is installed and byte-verified, while the
-matching Linux evidence package still awaits guarded recovery delivery. The
-iOS worker is temporarily disabled so an accidental tap cannot consume the
-single attempt before that Linux evidence path is present.
+The latest clean attempt remained free of observer traffic for three minutes,
+never exposed Linux, and returned automatically to iOS. Durable timing placed
+the reset before the first staged-bootloader checkpoint. A comparison with the
+known USB boot path showed that one attempted successor changed both the entry
+form and stack selection, so it was not an isolated test. The next offline
+successor changes only the link-register entry form and preserves the known
+stack, register, cache, watchdog and payload state; it has passed focused and
+independent-reproduction checks but has not yet run on the device.
 
 No public package, install instruction or automatic retry is being offered for
 this path. Success still requires one disconnected iOS-to-Omarchy launch,
 Omarchy boot and charging evidence, a later retained-iOS boot and charging
-check, and repeatability evidence before the launcher can be armed.
+check, and repeatability evidence before a production launcher can be armed.
 
 ## Device and working system
 
 - iPad Air 1 Cellular: iPad4,2, J72AP, A7/S5L8960X, CPID `0x8960`, BDID `0x12`.
-- Retained iOS 12.5.7 / 16H81; Amethyst supplies temporary root SSH when needed.
-  Jailbreak root access does not survive a normal restart without reapplication.
+- Retained iOS 12.5.7 / 16H81 remains the recovery and charging fallback.
 - Installed Omarchy-A 0.3.6 with `7.3.0-rc1-orchard-apple-4k`, 4 KiB pages.
 - Internal ext4 root and FAT boot, with the original iOS APFS partition retained.
   Approximately 50 GB was released for Linux; the earlier 9 GiB stage is history.
@@ -81,7 +80,7 @@ check, and repeatability evidence before the launcher can be armed.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Returning CPU/translation gates pass; corrected qualification-only iOS package is installed and byte-verified | Linux evidence package and one disconnected handoff still pending; worker temporarily disabled; production launcher unarmed and uninstalled |
+| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery | No attempt has reached Linux; failure is bounded to the final staged-bootloader transfer; isolated successor remains to be packaged and tested; no production launcher |
 
 ## Charging: autonomous on-device qualification
 

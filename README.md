@@ -1,7 +1,7 @@
 # Omarchy-A on iPad Air 1 Cellular (J72)
 
 Experimental Orchard/Omarchy-A support for **iPad4,2 / J72AP / Apple A7**.
-Current as of **5 December 2026**. The desktop runs from internal storage;
+Current as of **8 December 2026**. The desktop runs from internal storage;
 iOS is retained as a bootable charging fallback.
 
 ## What works now
@@ -19,13 +19,16 @@ iOS is retained as a bootable charging fallback.
 | A7/G3 GPU | Installed Mesa and the current kernel passed probe, compute, checked-triangle rendering, clean runtime suspend and a normal Labwc/Quickshell desktop frame |
 
 **Important limits:** startup still needs a connected computer and a supported
-USB-A-to-Lightning cable. A qualification-only current-root iOS launcher is
-installed and byte-verified, but its worker is temporarily disabled until the
-matching Linux evidence package is delivered through the guarded recovery
-path. No disconnected launch has run, and the later production launcher
-remains unarmed and uninstalled. The GPU package is installed and verified
-through the supported computer-assisted start path; this does not make
-computer-free startup complete. Rotation,
+USB-A-to-Lightning cable. A qualification-only **Boot Omarchy** iOS launcher
+has now driven multiple one-shot, fully disconnected handoff experiments from
+the installed root. The launcher preparation, local payload staging, bounded
+watchdogs and automatic return to retained iOS work, but none of those attempts
+has reached Linux. Timing evidence currently bounds the remaining failure to
+the final transfer into the staged Apple bootloader; the next isolated
+successor is being prepared offline. There is no production launcher or public
+installation package yet. The GPU package is installed and verified through
+the supported computer-assisted start path; this does not make computer-free
+startup complete. Rotation,
 sleep/resume, Bluetooth, cameras, microphones,
 headphones and cellular are not claimed. Firefox remains impractical on the
 1 GB system, but 360p YouTube video with speaker audio works through `yt-dlp`
