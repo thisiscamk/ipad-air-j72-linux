@@ -45,10 +45,12 @@ in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
 11. **Keep startup independence separate.** The guarded Boot Omarchy client and
    local worker now stage and verify the exact payload without a computer,
    enforce one-shot use, and recover automatically to retained iOS. Clean
-   disconnected attempts have bounded the remaining failure to the final
-   staged-bootloader transfer, but Linux has not yet appeared. A minimal
-   successor is installed, preflighted and unused, ready for one attended
-   attempt; no production launcher is armed.
+   disconnected attempts have narrowed the remaining failure, but Linux has
+   not yet appeared. The minimal link-register-only successor was consumed
+   once: durable state reached payload entry, the clean observer found no
+   Linux, and retained iOS recovered automatically. That attempt is retired;
+   bounded offline diagnosis must justify the next successor. No production
+   launcher is armed.
 
 ## Lessons that save the most time
 

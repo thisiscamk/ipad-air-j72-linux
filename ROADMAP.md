@@ -2,11 +2,11 @@
 
 Updated 8 December 2026. [Current support matrix](J72-PROGRESS.md).
 
-1. **Computer-free startup:** perform the one prepared attended test of the
-   installed, preflighted link-register-only successor against the exact
-   installed root/kernel. The disconnected one-shot launcher, payload staging
-   and retained-iOS recovery already pass; the final staged-bootloader transfer
-   does not. After the first Linux pass,
+1. **Computer-free startup:** diagnose the retired link-register-only attempt
+   offline, bounded by its last durable payload-entry record, then build only a
+   justified successor against the exact installed root/kernel. The
+   disconnected one-shot launcher, payload staging and retained-iOS recovery
+   already pass, but Linux has not appeared. After the first Linux pass,
    qualify Omarchy boot/charging, later retained-iOS boot/charging and
    repeatability before arming a production launcher.
 2. **Power on the current clean install:** retain the qualified autonomous policy,

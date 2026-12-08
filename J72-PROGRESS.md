@@ -35,16 +35,22 @@ dependency. Repeated single-use tests have verified allocation, publication,
 readback, the sleep hook and automatic recovery into retained iOS. They have
 also retired several concrete hypotheses without repeating unchanged payloads.
 
-The latest clean attempt remained free of observer traffic for three minutes,
-never exposed Linux, and returned automatically to iOS. Durable timing placed
-the reset before the first staged-bootloader checkpoint. A comparison with the
-known USB boot path showed that one attempted successor changed both the entry
-form and stack selection, so it was not an isolated test. The next isolated
-successor changes only the link-register entry form and preserves the known
-stack, register, cache, watchdog and payload state. It passed focused and
-independent-reproduction checks, was packaged and installed without launch,
-and passed disconnected preflight with its one attempt still unused. It is
-ready for one attended test but has not yet run.
+One clean attempt remained free of observer traffic for three minutes, never
+exposed Linux, and returned automatically to iOS. Durable timing placed that
+reset before the first staged-bootloader checkpoint. A comparison with the
+known USB boot path showed that its attempted successor changed both the entry
+form and stack selection, so it was not an isolated test.
+
+The following successor changed only the link-register entry form while
+preserving the known stack, register, cache, watchdog and payload state. It
+passed focused reproduction, packaging, installation and disconnected
+preflight gates, then was consumed exactly once. The post-attempt evidence
+records revalidation, lifecycle handoff and entry into the payload, with no
+later durable record. A 180.000-second network-silent observation was followed
+by one Linux probe, which was unreachable; the owner observed retained iOS
+return promptly after the attended Home-button step. This exact successor is
+retired and must not be retried unchanged. The next action is bounded offline
+diagnosis before selecting another successor.
 
 No public package, install instruction or automatic retry is being offered for
 this path. Success still requires one disconnected iOS-to-Omarchy launch,
@@ -82,7 +88,7 @@ check, and repeatability evidence before a production launcher can be armed.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; isolated successor is installed, preflighted and unused | No attempt has reached Linux; failure is bounded to the final staged-bootloader transfer; one attended successor test remains; no production launcher |
+| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; latest attempt durably reached payload entry | No attempt has reached Linux; link-register-only successor is retired after one clean test; bounded offline diagnosis and a justified successor remain; no production launcher |
 
 ## Charging: autonomous on-device qualification
 
