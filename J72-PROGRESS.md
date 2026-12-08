@@ -60,8 +60,9 @@ did independent reproduction. It was installed without launch; a transient
 service-start verification race was resolved by read-only verification of the
 exact installed state, without reinstalling. Disconnected preflight confirms
 the worker is healthy, USB is absent, no host boot process is running, the
-one-shot remains unused and no post-tap network dependency exists. One attended
-attempt is ready; this preparation is not a Linux or computer-free boot result.
+one-shot was unused and no post-tap network dependency existed. The attended
+attempt is now in progress, with no classified outcome. This preparation is
+not a Linux or computer-free boot result.
 
 No public package, install instruction or automatic retry is being offered for
 this path. Success still requires one disconnected iOS-to-Omarchy launch,
@@ -99,7 +100,7 @@ check, and repeatability evidence before a production launcher can be armed.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; first-allocation checkpoint successor is installed, preflighted and unused | No attempt has reached Linux; one attended diagnostic attempt remains; no production launcher |
+| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; first-allocation checkpoint attempt is in progress | No attempt has reached Linux; current outcome is unclassified; no production launcher |
 
 ## Charging: autonomous on-device qualification
 

@@ -28,8 +28,9 @@ a clean disconnected test: its payload entry was recorded, Linux did not
 appear, and retained iOS recovered automatically. That exact attempt is retired
 and will not be repeated unchanged. A bounded successor adds only before/after
 evidence around the first payload allocation while preserving the same boot
-path. It is installed, passed disconnected preflight and remains unused, ready
-for one attended attempt. There is no production launcher or public
+path. It was installed and passed disconnected preflight with its one-shot
+unused. That attended attempt is currently in progress and has no
+classified outcome yet. There is no production launcher or public
 installation package yet. The GPU package is installed and verified through
 the supported computer-assisted start path; this does not make computer-free
 startup complete. Rotation,
@@ -39,6 +40,8 @@ headphones and cellular are not claimed. Firefox remains impractical on the
 and `mpv`. iOS remains retained as the charging and recovery fallback.
 
 [Detailed current support and measurements](J72-PROGRESS.md).
+
+[Computer-free boot experiment and safe replication outline](COMPUTER-FREE-BOOT.md).
 
 [USB cable and powered-hub boot qualification (4 December 2026)](CABLE-BOOT-TEST-20261204.md).
 

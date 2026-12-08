@@ -51,8 +51,8 @@ in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
    Linux, and retained iOS recovered automatically. That attempt is retired;
    bounded offline diagnosis selected the first payload allocation as the next
    checkpoint. A successor that changes only this evidence is installed,
-   preflighted and unused, ready for one attended attempt. No production
-   launcher is armed.
+   preflighted and now in one attended attempt whose outcome is unclassified.
+   No production launcher is armed.
 
 ## Lessons that save the most time
 
