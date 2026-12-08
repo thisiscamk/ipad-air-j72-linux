@@ -49,8 +49,19 @@ records revalidation, lifecycle handoff and entry into the payload, with no
 later durable record. A 180.000-second network-silent observation was followed
 by one Linux probe, which was unreachable; the owner observed retained iOS
 return promptly after the attended Home-button step. This exact successor is
-retired and must not be retried unchanged. The next action is bounded offline
-diagnosis before selecting another successor.
+retired and must not be retried unchanged. Its last durable record bounded the
+offline diagnosis used to select another successor.
+
+That diagnosis selected a checkpoint around the first payload allocation. The
+new successor preserves the retired link-register boot path and adds only
+durable before/after evidence at that boundary, continuing the full boot when
+the allocation succeeds. Focused forwarding and fail-closed tests passed, as
+did independent reproduction. It was installed without launch; a transient
+service-start verification race was resolved by read-only verification of the
+exact installed state, without reinstalling. Disconnected preflight confirms
+the worker is healthy, USB is absent, no host boot process is running, the
+one-shot remains unused and no post-tap network dependency exists. One attended
+attempt is ready; this preparation is not a Linux or computer-free boot result.
 
 No public package, install instruction or automatic retry is being offered for
 this path. Success still requires one disconnected iOS-to-Omarchy launch,
@@ -88,7 +99,7 @@ check, and repeatability evidence before a production launcher can be armed.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; latest attempt durably reached payload entry | No attempt has reached Linux; link-register-only successor is retired after one clean test; bounded offline diagnosis and a justified successor remain; no production launcher |
+| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; first-allocation checkpoint successor is installed, preflighted and unused | No attempt has reached Linux; one attended diagnostic attempt remains; no production launcher |
 
 ## Charging: autonomous on-device qualification
 

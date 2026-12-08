@@ -26,9 +26,11 @@ watchdogs and automatic return to retained iOS work, but none of those attempts
 has reached Linux. The isolated link-register-only successor was used once in
 a clean disconnected test: its payload entry was recorded, Linux did not
 appear, and retained iOS recovered automatically. That exact attempt is retired
-and will not be repeated unchanged; bounded offline diagnosis now precedes any
-successor. There is no production launcher or public installation package yet.
-The GPU package is installed and verified through
+and will not be repeated unchanged. A bounded successor adds only before/after
+evidence around the first payload allocation while preserving the same boot
+path. It is installed, passed disconnected preflight and remains unused, ready
+for one attended attempt. There is no production launcher or public
+installation package yet. The GPU package is installed and verified through
 the supported computer-assisted start path; this does not make computer-free
 startup complete. Rotation,
 sleep/resume, Bluetooth, cameras, microphones,

@@ -2,9 +2,9 @@
 
 Updated 8 December 2026. [Current support matrix](J72-PROGRESS.md).
 
-1. **Computer-free startup:** diagnose the retired link-register-only attempt
-   offline, bounded by its last durable payload-entry record, then build only a
-   justified successor against the exact installed root/kernel. The
+1. **Computer-free startup:** perform the one prepared attended attempt of the
+   installed first-allocation checkpoint successor. It preserves the retired
+   boot path and adds only evidence at the next bounded boundary. The
    disconnected one-shot launcher, payload staging and retained-iOS recovery
    already pass, but Linux has not appeared. After the first Linux pass,
    qualify Omarchy boot/charging, later retained-iOS boot/charging and

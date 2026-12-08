@@ -49,7 +49,9 @@ in [history](history/pre-cleanup-2026-11-07/PROCESS.md).
    not yet appeared. The minimal link-register-only successor was consumed
    once: durable state reached payload entry, the clean observer found no
    Linux, and retained iOS recovered automatically. That attempt is retired;
-   bounded offline diagnosis must justify the next successor. No production
+   bounded offline diagnosis selected the first payload allocation as the next
+   checkpoint. A successor that changes only this evidence is installed,
+   preflighted and unused, ready for one attended attempt. No production
    launcher is armed.
 
 ## Lessons that save the most time
