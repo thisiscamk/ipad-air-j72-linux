@@ -1,51 +1,57 @@
 # Omarchy-A on iPad Air 1 Cellular (J72)
 
 Experimental Orchard/Omarchy-A support for **iPad4,2 / J72AP / Apple A7**.
-Current as of **8 December 2026**. The desktop runs from internal storage;
-iOS is retained as a bootable charging fallback.
+Current as of **22 December 2026**. The installed desktop runs from internal
+storage; retained iOS 12.5.7 remains bootable as a charging fallback.
 
-## What works now
+## December computer-free warm boot
+
+The on-device **Boot Omarchy** app, Amethyst `tfp0` and local worker now hand
+off directly from retained iOS to the existing 4 KiB Orchard Linux
+`7.3.0-rc1-orchard-apple-4k` kernel, without a computer or kernel/DTB rebuild.
+A transparent signed-XNU `CPACR` module lets unmodified userspace FP/NEON
+instructions run. The recurring Watchtower integrity fault was traced to our
+unrestored sleep-hook patch at `0x803bab014`; restoring the three original
+words and verifying the full 4 KiB page SHA-256 removed it in the V157 run.
+
+V157 completed a 300-second observation with `2,974,408 / 2,974,408` signed
+calls, `fail=0`, `kpp_hits=0` and `wt_latched=0`. The captured frame shows
+the Quickshell lock screen; the owner subsequently unlocked and used the live
+desktop. V159 (`0.5.201`) launched unattended with zero host serial commands,
+mounted the installed ext4 root read-write and passed an `fsync`/readback
+probe (`mountrw_rc=0`, `rw_probe_rc=0`). It reached installed-root systemd and
+live USB networking/SSH; the owner later observed a bright Omarchy-A desktop.
+
+The V159 source removes the one-shot worker build flag, resets the attempt
+journal with `O_TRUNC`, and raises the iBEC scatter quarantine cap from 32 to
+128. Those changes are C-unit-tested, but a second consecutive live launch
+without reinstalling has **not** yet been exercised. Sustained wall-charger
+charging in warm-boot Omarchy-A is also **not** qualified. Retained iOS remains
+the charging fallback. Audio MCA, Rogue GPU, VXD and SIO are blacklisted in
+warm boot; sleep/suspend targets stay masked. This does not alter their
+separate computer-assisted qualification.
+
+Read the [architecture, Watchtower repair and evidence boundaries](COMPUTER-FREE-BOOT.md)
+and [text-only source map](code/computer-free-boot/README.md). See the
+[progress record](J72-PROGRESS.md) for the dated milestones.
+
+## Other demonstrated support
 
 | Feature | Status |
 | --- | --- |
-| Install and storage | Normal Orchard install to the released ~50 GB; internal ext4 root and FAT boot; retained iOS APFS remains unmounted and bootable |
-| Computer-assisted start | The installed entry launches through Orchard; tested USB-A cables passed 12/12 direct and powered-hub boots with an 11 s median |
+| Install and storage | Normal Orchard install to the released ~50 GB; internal ext4 root and FAT boot; retained iOS APFS remains bootable |
+| Computer-assisted start | Tested USB-A cables passed 12/12 direct and powered-hub installed boots with an 11 s median |
 | Installed desktop | PIN login, Labwc/Omarchy desktop, menu and Foot terminal |
 | Display and input | Portrait display, brightness, touchscreen, Home button and on-screen keyboard |
 | Wi-Fi | Internal BCM43241 connected; HTTPS, SSH and unplugged desktop use demonstrated |
 | Battery reporting | Percentage, voltage, current, temperature and external-power indication |
-| Speaker audio | Both channels heard; PipeWire output and YouTube playback through `mpv` work |
-| Guarded charging | Autonomous on-device charging, restoration and cable reconnect qualified on the powered hub |
-| A7/G3 GPU | Installed Mesa and the current kernel passed probe, compute, checked-triangle rendering, clean runtime suspend and a normal Labwc/Quickshell desktop frame |
+| Speaker audio | Both channels heard; PipeWire output and YouTube playback through `mpv` work on the computer-assisted path |
+| Guarded charging | Autonomous on-device charging, restoration and cable reconnect qualified on the powered hub via the computer-assisted path |
+| A7/G3 GPU | Installed Mesa and the kernel passed probe, compute, triangle rendering, runtime suspend and normal desktop frame on the computer-assisted path |
 
-**Important limits:** startup still needs a connected computer and a supported
-USB-A-to-Lightning cable. A qualification-only **Boot Omarchy** iOS launcher
-has now driven multiple one-shot, fully disconnected handoff experiments from
-the installed root. The launcher preparation, local payload staging, bounded
-watchdogs and automatic return to retained iOS work, but none of those attempts
-has reached Linux. The isolated link-register-only successor was used once in
-a clean disconnected test: its payload entry was recorded, Linux did not
-appear, and retained iOS recovered automatically. That exact attempt is retired
-and will not be repeated unchanged. A bounded successor adds only before/after
-evidence around the first payload allocation while preserving the same boot
-path. Its one attended attempt proved that allocation completed and that every
-staged bootloader region was retained and verified before the sleep handoff.
-Linux still did not appear, and retained iOS recovered automatically. That
-successor is retired; the next investigation is bounded to post-sleep
-transfer/return evidence. There is no production launcher or public installation
-package yet. The GPU package is installed and verified through
-the supported computer-assisted start path; this does not make computer-free
-startup complete. Rotation,
-sleep/resume, Bluetooth, cameras, microphones,
-headphones and cellular are not claimed. Firefox remains impractical on the
-1 GB system, but 360p YouTube video with speaker audio works through `yt-dlp`
-and `mpv`. iOS remains retained as the charging and recovery fallback.
-
-[Detailed current support and measurements](J72-PROGRESS.md).
-
-[Computer-free boot experiment and safe replication outline](COMPUTER-FREE-BOOT.md).
-
-[USB cable and powered-hub boot qualification (4 December 2026)](CABLE-BOOT-TEST-20261204.md).
+Rotation, cameras, microphones, headphones and cellular remain unqualified.
+Firefox remains impractical on the 1 GB system; 360p YouTube via `yt-dlp` and
+`mpv` has worked on the computer-assisted boot path.
 
 ## How to replicate
 

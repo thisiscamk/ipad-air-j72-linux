@@ -1,6 +1,6 @@
 # Current J72 status
 
-Updated 8 December 2026. This page supersedes the dated reports; it separates
+Updated 22 December 2026. This page supersedes the dated reports; it separates
 physical-device results from host preparation. [Start guide](QUICKSTART.md).
 
 ## What changed after 20 November
@@ -22,61 +22,30 @@ physical-device results from host preparation. [Start guide](QUICKSTART.md).
   independent pre-desktop and Labwc/Quickshell passes completed probe, compute
   and checked-triangle rendering with zero faults and a fresh desktop frame.
 
-## Computer-free boot investigation, through 8 December
+## Computer-free boot: 9–22 December 2026
 
-Computer-assisted launch from local storage is repeatable. A launch initiated
-entirely on the iPad is not complete.
+The December investigation moved from a verified but non-booting iOS sleep
+handoff to a live Omarchy-A warm boot. The [technical account](COMPUTER-FREE-BOOT.md)
+records the architecture, source and precise evidence boundaries.
 
-The fail-closed launcher now includes the **Boot Omarchy** UIKit client, a local
-privileged worker, exact artifact verification, one-attempt latches, durable
-evidence and bounded recovery. It prepares all payload regions on the iPad;
-after the user starts an attempt, the disconnected path has no network or host
-dependency. Repeated single-use tests have verified allocation, publication,
-readback, the sleep hook and automatic recovery into retained iOS. They have
-also retired several concrete hypotheses without repeating unchanged payloads.
+| Date | Milestone |
+| --- | --- |
+| 9–18 December | Bounded, single-use handoff experiments isolated staging, owned entry, watchdog recovery and the early Linux transition. Failed exact builds were retired after evidence collection. |
+| 18–19 December | The retained-iOS handoff reached the 4 KiB Orchard Linux kernel. Watchtower mediation of EL1 `CPACR_EL1` explained why naive FP/NEON enablement failed. |
+| 19–20 December | Signed-XNU `CPACR` check-ins reached Linux; controlled FP probes showed that ordinary interrupts and scheduling required transparent re-arming rather than a single permission window. |
+| 20–21 December | The signed runtime gained transparent FP/NEON handling for unmodified userspace, dynamic live-slide discovery, and AIC tock method 3. No kernel or DTB rebuild was needed for the later graphical qualification. |
+| 22 December, V154–V155 | A no-FP `/dev/kmsg` forwarder exposed Watchtower `0xbf575401` with `far = 0xfffffff0075ab000 + slide`. The cause was our un-restored sleep-hook word at physical `0x803bab014`. Restoring three original words and verifying the page digest became a gate before the runtime module loads. |
+| 22 December, V157 | Raised iBEC scatter quarantine cap 32 to 128. The repaired handoff reached installed Omarchy-A; the 300-second run reported `2,974,408 / 2,974,408` signed calls, `fail=0`, `kpp_hits=0`, `wt_latched=0`, graphical target active and a photographed Quickshell lock screen. The owner later unlocked and used the live desktop. |
+| 22 December, V158–V159 | The repeat-capable standalone build removed the worker's one-shot build lockout, changed the attempt journal to `O_TRUNC`, corrected V158's ext4 mount argument, used nonblocking optional `ttyGS0`, and ran automatic bring-up through installed-root systemd. V159 reported `restore_rc=0`, `mountrw_rc=0` and `rw_probe_rc=0` with write/`fsync`/readback on `/dev/asp0n1p3`; Linux USB networking and SSH remained active. The owner later observed a bright desktop. |
 
-One clean attempt remained free of observer traffic for three minutes, never
-exposed Linux, and returned automatically to iOS. Durable timing placed that
-reset before the first staged-bootloader checkpoint. A comparison with the
-known USB boot path showed that its attempted successor changed both the entry
-form and stack selection, so it was not an isolated test.
-
-The following successor changed only the link-register entry form while
-preserving the known stack, register, cache, watchdog and payload state. It
-passed focused reproduction, packaging, installation and disconnected
-preflight gates, then was consumed exactly once. The post-attempt evidence
-records revalidation, lifecycle handoff and entry into the payload, with no
-later durable record. A 180.000-second network-silent observation was followed
-by one Linux probe, which was unreachable; the owner observed retained iOS
-return promptly after the attended Home-button step. This exact successor is
-retired and must not be retried unchanged. Its last durable record bounded the
-offline diagnosis used to select another successor.
-
-That diagnosis selected a checkpoint around the first payload allocation. The
-new successor preserves the retired link-register boot path and adds only
-durable before/after evidence at that boundary, continuing the full boot when
-the allocation succeeds. Focused forwarding and fail-closed tests passed, as
-did independent reproduction. It was installed without launch; a transient
-service-start verification race was resolved by read-only verification of the
-exact installed state, without reinstalling. Disconnected preflight confirms
-the worker is healthy, USB is absent, no host boot process is running, the
-one-shot was unused and no post-tap network dependency existed. The attended
-attempt then ran once. A 180.000-second network-silent window contained no
-local-subnet operation; its one later Linux probe was unreachable, and retained
-iOS recovered automatically.
-
-Read-only evidence shows both sides of the first-allocation checkpoint, then
-the transition into staging. All 12 staged bootloader regions were owned,
-published, retained and verified; bridge, hook and sleep entry also completed.
-There is no worker-return record after sleep. This proves the first allocation
-succeeded and shows that the shorter prior journal was state-dependent, but it
-does not prove Linux execution. This exact successor is retired. The next
-bounded investigation is post-sleep transfer/return evidence, not allocation.
-
-No public package, install instruction or automatic retry is being offered for
-this path. Success still requires one disconnected iOS-to-Omarchy launch,
-Omarchy boot and charging evidence, a later retained-iOS boot and charging
-check, and repeatability evidence before a production launcher can be armed.
+V159's automated +290-second photo shows the splash, and its serial capture
+does not preserve an intact final graphical, signed-call or charging line.
+The later desktop observation is the owner's report. The repeat path is
+implemented and C-unit-tested but has not yet had a second consecutive live
+launch without reinstalling. Warm-boot wall-charger charging still needs a
+sustained measurement, so retained iOS remains the required fallback. Audio
+MCA, Rogue GPU, VXD and SIO are blacklisted on the warm-boot path, and
+sleep/suspend targets remain masked.
 
 ## Device and working system
 
@@ -109,7 +78,7 @@ check, and repeatability evidence before a production launcher can be armed.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Qualification-only Boot Omarchy app has completed fully disconnected one-shot staging/handoff attempts with exact verification and automatic retained-iOS recovery; first allocation and all 12 staged regions now pass | No attempt has reached Linux; latest successor is retired and post-sleep transfer/return remains under investigation; no production launcher |
+| Computer-free startup | Live iOS-to-4 KiB Linux handoff, transparent signed-XNU FP/NEON, V157 graphical session and owner-unlocked desktop; V159 unattended RW installed-root boot with USB networking | Second consecutive no-reinstall launch and sustained warm-boot wall charging remain unqualified; warm-boot hardware blacklist and suspend masks apply |
 
 ## Charging: autonomous on-device qualification
 
@@ -168,8 +137,9 @@ gates: before the desktop and again with normal Labwc/Quickshell running, the
 PowerVR A7 device enumerated, 32/32 compute values matched, all checked triangle
 pixels matched, fault/live-job counts returned to zero and runtime PM suspended.
 Labwc mapped the installed PowerVR ICD and a fresh 2048x1536 frame was non-black
-and non-uniform. This qualifies the installed GPU desktop; it does not qualify
-computer-free startup or make the experimental Vulkan implementation conformant.
+and non-uniform. This qualifies the installed GPU desktop on the
+computer-assisted path; it does not qualify Rogue GPU on the warm-boot path
+or make the experimental Vulkan implementation conformant.
 
 ## Reproducibility scope
 

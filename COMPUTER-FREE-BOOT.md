@@ -1,134 +1,156 @@
-# Computer-free iOS-to-Omarchy boot experiment
+# Computer-free iOS-to-Omarchy warm boot on A7
 
-Updated 8 December 2026. This describes an **unfinished qualification
-experiment**, not a released boot method. Computer-assisted startup from the
-installed root works; no iOS-originated attempt has yet reached Linux.
+Updated 22 December 2026. This is a source and evidence record for the owner's
+iPad Air 1 Cellular (iPad4,2 / J72AP / A7 S5L8960X), with retained iOS 12.5.7
+and an installed Omarchy-A root. It is an experimental, device-specific warm
+boot. Public source is under [code/computer-free-boot](code/computer-free-boot/README.md).
 
-## Goal and current boundary
+## Proven result and evidence boundary
 
-The goal is to start the already installed Omarchy-A system from retained iOS
-without a computer, USB data connection or network service after the user taps
-**Boot Omarchy**. Retained iOS must remain bootable as the charging and recovery
-fallback.
+The **Boot Omarchy** iOS app and local privileged worker have handed off from
+retained iOS to the existing 4 KiB Orchard Linux
+`7.3.0-rc1-orchard-apple-4k` kernel with no kernel or DTB rebuild. V157 ran
+for a 300-second post-handoff observation window, displayed the Omarchy-A
+Quickshell lock screen and reported `2,974,408 / 2,974,408` successful
+signed calls, `fail=0`, `kpp_hits=0`, and `wt_latched=0`. The owner
+subsequently unlocked and used the live desktop. The preserved automated
+camera frames end at the lock screen; the unlock is a separate owner
+observation.
 
-The qualification launcher has already demonstrated local payload staging,
-exact readback, one-shot enforcement, bounded watchdog recovery and automatic
-return to retained iOS. The last completed attempt reached the payload entry
-record but did not expose Linux. Its exact build is retired.
+V159 (`0.5.201`) launched once with **zero host serial commands**. Its
+automatic status reported `restore_rc=0`, `mountrw_rc=0`, and
+`rw_probe_rc=0`: the installed `/dev/asp0n1p3` ext4 root was mounted
+read-write and passed a write, `fsync`, and readback probe. The observer
+captured installed-root systemd login, persistent Linux USB, and reachable
+`usb0` SSH at `172.16.42.1:22`. The owner later observed a bright live
+Omarchy-A desktop. The automated +290-second frame itself shows the splash,
+and its serial capture has no intact final graphical, battery, charging, or
+signed-call status line. Those V159 states cannot be inferred from that capture
+alone.
 
-The next diagnostic successor preserved that boot path and added only durable
-evidence immediately before and after its first payload allocation. Its single
-attended attempt recorded both checkpoints, then staging and verification of
-all 12 bootloader regions, followed by bridge, hook and sleep entry. No worker
-return was recorded after sleep. A 180.000-second network-silent window was
-followed by one unreachable Linux probe, and retained iOS recovered
-automatically. This proves allocation was not the blocker; it is **not**
-computer-free boot success. The exact successor is retired, and investigation
-has moved to post-sleep transfer/return evidence.
+V159 is a **standalone, repeat-capable build**, but hardware has not yet
+completed a second consecutive launch without reinstalling. Sustained
+wall-charger charging in warm-boot Omarchy-A remains unqualified. Retained
+iOS remains the required charging and recovery fallback.
 
-## Architecture
+## Handoff architecture
 
 ```text
-Boot Omarchy app
-    -> local privileged worker
-       -> verify exact selected artifacts
-       -> atomically consume one attempt
-       -> append and flush lifecycle evidence
-       -> stage the boot payload in owned memory
-       -> enter the bounded handoff
-          -> installed Omarchy-A, if successful
-          -> watchdog reset to retained iOS, otherwise
+retained iOS 12.5.7 + Amethyst tfp0
+  -> Boot Omarchy UIKit app
+  -> local root worker: exact device/build and artifact checks, attempt lock
+  -> handoff plug-in: owned staging, readback, signed-XNU entry and sleep hook
+  -> retained iOS warm state -> 4 KiB Orchard Linux kernel and initramfs
+  -> no-FP /init: display, XNU-page restore, runtime module, ASP, RW root
+  -> switch_root -> installed Omarchy-A systemd, Labwc, Quickshell
 ```
 
-The app is deliberately a small client. The worker owns policy, artifact
-verification and the one-shot latch. After the tap, the handoff must not depend
-on Wi-Fi, SSH, a Pi, a USB host or an observer probe.
+The app is a local client. The worker verifies the selected handoff component
+and dispatches the non-returning path. Amethyst supplies `tfp0` on the iOS
+side; neither Wi-Fi, SSH, a Pi, nor a USB data host is needed after the tap.
+Handoff code stages its own regions, checks retained/readback state, then
+enters the sleep/wake path with bounded watchdog recovery to retained iOS.
+The public files are source snapshots, not an installed app, an Apple image,
+or a complete deployable package. Device-specific boot inputs and entitlement
+provisioning must be supplied and verified separately.
 
-## Safety invariants
+The V159 worker is built without `-DBO_QUALIFICATION_ONCE`, so its earlier
+qualification lockout does not block a later launch. Its attempt journal uses
+`O_TRUNC` in place of the old `O_EXCL` behavior, allowing the next attempt
+to start a fresh durable record. The exclusive runtime handoff lock still
+guards simultaneous attempts. These changes and C tests establish the repeat
+path in software; they do not substitute for a second live reboot test.
+Earlier one-shot attempts remain historical, consumed experiments.
 
-- Preserve retained iOS and never write its APFS filesystem during a launch.
-- Target only the separately installed Linux boot/root partitions.
-- Verify every selected artifact before consuming the attempt.
-- Use a fresh namespace for each changed payload; never retry an unchanged
-  failed attempt.
-- Create the used marker atomically, before destructive or non-returning work.
-- Append, flush and sync evidence at each durable boundary.
-- Fail closed on missing power, stale state, digest mismatch, allocation error,
-  partial staging or an unexpected return.
-- Keep bounded watchdog recovery active until Linux has proved ownership of the
-  transition.
-- Keep the observation path silent during the handoff. Network probes can wake
-  the device and contaminate timing.
-- Treat upload, staging, a dark screen or a recorded entry as intermediate
-  evidence—not as a Linux boot.
+## Watchtower integrity fault and repair
 
-The reusable one-shot/evidence core is published under
-[`code/computer-free-boot`](code/computer-free-boot/README.md). It intentionally
-contains no exploit, Apple image, private offset, firmware, credential or
-device-specific identifier.
+The first sustained graphical runs repeatedly ended after roughly 95–155 s
+with Watchtower syndrome `0xbf575401`, `WT_REASON_INTEGRITY_FAIL`. A V154
+forwarder built without FP/NEON instructions copied `/dev/kmsg` fault records
+to `ttyGS0` even when normal userspace logging had stopped. It exposed
+`far = 0xfffffff0075ab000 + slide`, mapping to physical page
+`0x803bab000`. That page contained **our own retained sleep-hook patch** at
+`0x803bab014`: the handoff had not restored it before Linux proceeded.
 
-## Prerequisites for an independent experiment
+V157 `/init` restores three original 32-bit instruction words:
 
-1. A target supported by the boot chain you are legally able to use, with a
-   tested recovery path and retained OS backup.
-2. An installed Linux system already proven by a computer-assisted boot. For
-   this project that means matching 4 KiB kernel/modules, FAT boot and ext4 root.
-3. Your own legally obtained, exact boot artifacts and any private calibration
-   or firmware required by your hardware. This repository does not supply them.
-4. A platform-specific iOS execution environment capable of running the local
-   worker. Its installation and entitlement path is outside this public recipe.
-5. A second way to observe Linux only after a fixed silent interval, plus a way
-   to confirm retained-iOS recovery without erasing or repartitioning it.
-6. External power and an attended operator. Do not begin with an unattended or
-   automatic launcher.
+| Physical address | Original word |
+| --- | --- |
+| `0x803bab00c` | `0xf0000d3e` |
+| `0x803bab010` | `0x910493de` |
+| `0x803bab014` | `0x14000001` |
 
-## Build and test outline
+It reads the full 4 KiB page, writes the words, issues barriers, rereads it,
+and checks SHA-256 against the unmodified page digest
+`6c459901d43b73f8d292b2d0f54d31805e788d76baaecf29a39fff97f243a15c`
+before loading the FP runtime module. A mismatch fails the clean-restore gate.
+This is a precise repair for the observed J72 page and image; another build
+needs its own measured original page. V157's 300-second zero-fault run followed
+this repair. It is not a guarantee against every future Watchtower fault.
 
-1. Reproduce the normal computer-assisted boot and record the exact installed
-   kernel, boot files and root identity.
-2. Build all redistributable components from source. Keep Apple-derived inputs
-   outside the checkout and generated package.
-3. Bind the local package to exact digests supplied at build time; do not embed
-   paths, network addresses or credentials.
-4. Run the public safety-core tests:
+## Transparent signed-XNU FP/NEON runtime
 
-   ```sh
-   python3 code/computer-free-boot/test_one_shot_state.py
-   ```
+On this A7 warm boot, ordinary EL1 `CPACR_EL1` access is mediated by
+Watchtower/KPP. Earlier experiments showed that a one-time permission change
+does not keep EL0 FP/NEON usable across normal interrupts and scheduling.
+The out-of-tree `v116_runtime_signed` module discovers the live XNU KASLR
+slide, verifies the preserved XNU mapping and signed instruction, and uses a
+controlled transition into Apple-signed XNU EL1 text for the `CPACR` write.
+The exception return is checked and Linux translation/state is restored.
 
-5. Independently rebuild and compare the worker/package outputs. Inspect the
-   package inventory to ensure it contains no firmware, raw logs or secrets.
-6. Install without launching. Verify the installed files read-only, confirm the
-   used marker is absent, and confirm retained iOS still boots.
-7. Disconnect USB data and stop every host boot process. Confirm the worker is
-   healthy and that no network action is required after the tap.
-8. Use one attended attempt. Start a fixed network-silent window as soon as the
-   screen goes dark. Do not infer success from the display.
-9. After the silent window, probe Linux once. If it is absent, wait for visible
-   retained-iOS recovery before acquiring iOS-side evidence.
-10. Classify the last durable record, retire the exact attempt and change only
-    the next evidence-bound hypothesis.
+Transparent trap/return hooks rearm FP/NEON as needed for **unmodified**
+userspace instructions. The chosen AIC tock method is `3`; V157/V159 sets
+`slice_budget_us=0`, `slice_cooldown_us=250`, and `transparent=1`.
+The Linux runtime does not patch `labwc`, `quickshell-qt61`,
+`NetworkManager`, `bluetoothd`, or their FP instruction streams. V157's
+full observation window reported the signed-call counts above with no captured
+Watchtower latch. The module source has generated binary-template build
+dependencies; those are built locally from published assembly and are never
+committed here.
 
-## Evidence interpretation
+## No-FP unattended /init and installed root
 
-| Observation | What it proves | What it does not prove |
-| --- | --- | --- |
-| Package verifies and worker is healthy | The selected local files and service are ready | That a handoff occurred |
-| One-shot marker exists | One attempt was consumed | That staging or Linux succeeded |
-| Payload-entry record exists | Control reached the recorded boundary | That the next instruction or allocation completed |
-| Screen is dark | Display ownership changed or reset began | Linux execution |
-| Linux network/console responds | Linux reached that observable service | Desktop, charging or repeatability |
-| Retained iOS returns | Recovery fallback worked for that attempt | Safety on every failure mode |
+V159's freestanding `/init` is built with `-mgeneral-regs-only` and
+audited for no accidental FP/NEON opcodes before its explicit test
+instruction. It does not wait for a host serial command. After USB gadget
+and watchdog handoff, it brings up the display, discovers the live slide,
+audits/prunes retained XNU mapping, restores and hashes the sleep-hook page,
+loads/configures the signed runtime, sets up ANS/ASP storage, and mounts
+`/dev/asp0n1p3` directly read-write. The RW probe verifies write, `fsync`,
+and readback before `switch_root`. Optional `ttyGS0` is opened nonblocking;
+its absence cannot hold the boot path hostage. Failure falls back to the
+diagnostic shell.
 
-A successful qualification still requires a disconnected Linux boot, normal
-installed desktop and charging evidence, a later retained-iOS boot/charging
-check, and repeatability. Until then, use the supported computer-assisted path.
+V159 corrected V158's ext4 `EINVAL` by passing no mount data argument. The
+standalone image unmasked `omarchy-powerd.service` and includes the in-kernel
+`apple,d2089-tristar-charger` and `apple,j72-bq27545` drivers. This is a
+charging-capable configuration, **not** sustained wall-charger qualification.
+The warm-boot blacklist still excludes Audio MCA, Rogue GPU, VXD, and SIO;
+sleep/suspend targets remain masked. These devices' computer-assisted results
+do not qualify them in warm-boot Linux.
 
-## Deliberately omitted material
+## Reuse and verification
 
-The on-device payload, generated packages and local evidence are omitted
-because they contain or bind non-redistributable Apple material, private build
-inputs, device-specific values and raw operational records. Publishing those
-files would neither be lawful nor make another device reproducible. The public
-reference instead captures the portable safety behavior and exact experimental
-method; replicators must provide and audit their own platform-specific layer.
+1. Start from a computer-assisted boot of your exact target and a measured,
+   recoverable installed root. Keep the retained OS bootable.
+2. Review the [source map](code/computer-free-boot/README.md). Generate assembly
+   templates locally; supply your own boot artifacts and measured page/hash
+   values. The physical addresses above are J72 evidence, not portable A8/A9
+   constants.
+3. Compile `/init` with general registers only and run the no-FP audit on
+   your generated asset. Verify the original XNU page before loading any
+   runtime that relies on its integrity.
+4. Keep independent watchdog and recovery checks. Staging, a dark display,
+   or Linux USB enumeration alone does not establish a usable desktop.
+5. Verify signed-call counters, graphical login, root write/readback, charging
+   current over time, and a later clean retained-iOS boot separately.
+
+The existing Python one-shot safety-core test remains available:
+
+```sh
+python3 code/computer-free-boot/test_one_shot_state.py
+```
+
+The public tree contains source and documentation only. It does not distribute
+Apple firmware, boot images, generated kernel modules, calibration data,
+credentials, or raw device logs.
