@@ -42,10 +42,35 @@ stress test (`taskset -c 0` + `taskset -c 1`) passing with **`3,091,722 /
 3,091,722`** signed calls (`c0_ok=1,451,048`, `c1_ok=1,640,674`, `fail=0`,
 `wt_latched=0`, `aic_ref=0`).
 
-Sustained wall-charger charging in warm-boot Omarchy-A is still **not**
-qualified, so retained iOS remains the required charging fallback. `apple-vxd`
-remains blacklisted pending firmware provisioning, and sleep/suspend targets
-stay masked.
+**Warm-boot desktop GPU, auto-rotation, performance tuning & wall charging (23 Dec):**
+- **PowerVR A7 Zink/Vulkan GPU desktop:** supplying `libdisplay-info.so.3`
+  (0.3.0 in `/usr/local/lib`, pending upstream Edge Mesa rebuild against
+  `0.4.0`) passed `omarchy-a/gpu-probe` (`renderer=zink Vulkan 1.2(PowerVR
+  Apple A7 (IMAGINATION_OPEN_SOURCE_MESA))`, `1536x2048`), switching both
+  `labwc` (`WLR_RENDERER=gles2`) and `quickshell` (`MESA_LOADER_DRIVER_OVERRIDE=zink`,
+  `GSK_RENDERER=vulkan`) from CPU `pixman`/`llvmpipe` onto `/dev/dri/renderD128`
+  with zero GPU faults.
+- **Warm-boot wall-charger charging:** native `apple,d2089-tristar-charger`
+  negotiated `[BrickID]` at `1500 mA` (vs `500 mA` USB host `SDP`), sustained
+  `+379` to `+915 mA` net charge over a 5-minute soak with screen on (`50% ->
+  56%`, `+64 mAh`, `4.133 -> 4.194 V`, `29.3 -> 29.7 C`), and cleanly survived
+  physical unplug and reconnect (`+664 -> +801 mA`, `56% -> 57%`). Retained iOS
+  remains bootable as a safety fallback while broader charger/100% termination
+  testing continues.
+- **M7 accelerometer & automatic screen rotation:** `apple-oscar-accel` +
+  `iio-sensor-proxy` + `arch-ipad-rotate-output` delivered live rotation
+  (`left-up -> 90`) on the M7 motion-triggered ring buffer (`buffer/enable=1`,
+  `~0.3-0.7%` CPU vs `~11-16%` in sysfs polling fallback), persisted with a
+  cold-boot buffer-prime drop-in.
+- **FP runtime & background CPU tuning:** benchmarking `v116_runtime_signed`
+  `slice_cooldown_us` `250 -> 0` yielded a **1.94x** speedup (`4,071 ms ->
+  2,103 ms` on 2-core FP+syscall+`fsync`, `11.96M+` calls, `fail=0`,
+  `wt_latched=0`, persisted via `/etc/tmpfiles.d/j72-v116-tuning.conf`), and
+  disabling unused `omarchy.agents` background collectors eliminated periodic
+  ~240% CPU spikes.
+
+`apple-vxd` remains blacklisted pending firmware provisioning, and
+sleep/suspend targets stay masked.
 
 Read the [architecture, Watchtower repair and evidence boundaries](COMPUTER-FREE-BOOT.md)
 and [text-only source map](code/computer-free-boot/README.md). See the
@@ -65,7 +90,7 @@ and [text-only source map](code/computer-free-boot/README.md). See the
 | Guarded charging | Autonomous on-device charging, restoration and cable reconnect qualified on the powered hub via the computer-assisted path |
 | A7/G3 GPU | Installed Mesa and the kernel passed probe, compute, triangle rendering, runtime suspend and normal desktop frame on the computer-assisted path |
 
-Rotation, cameras, microphones, headphones and cellular remain unqualified.
+Cameras, microphones, headphones and cellular remain unqualified.
 Firefox remains impractical on the 1 GB system; 360p YouTube via `yt-dlp` and
 `mpv` has worked on the computer-assisted boot path.
 

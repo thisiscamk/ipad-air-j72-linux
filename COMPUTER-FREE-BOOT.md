@@ -46,9 +46,41 @@ source-level warm-boot `drivers/block/asp.c` `0x81`+`0x1b` init).
   returning matching results on both cores with **`3,091,722 / 3,091,722`**
   signed calls (`c0_ok=1,451,048`, `c1_ok=1,640,674`, `fail=0`,
   `wt_latched=0`, `kpp_hits=0`, `aic_ref=0`).
+- **Warm-boot PowerVR A7 GPU desktop, M7 auto-rotation, FP tuning & wall
+  charging — LIVE VERIFIED on V163c:**
+  - **PowerVR A7 Zink/Vulkan GPU desktop:** installing upstream
+    `libdisplay-info 0.3.0` (`libdisplay-info.so.3`) in `/usr/local/lib`
+    resolved the Edge Mesa SONAME mismatch without touching `pacman`-owned
+    files. `omarchy-a/gpu-probe` passed (`GPU-PROBE PASS renderer=zink Vulkan
+    1.2(PowerVR Apple A7 (IMAGINATION_OPEN_SOURCE_MESA)) egl=device
+    size=1536x2048 render=/dev/dri/renderD128 display=/dev/dri/card1`) and both
+    `labwc` (`WLR_RENDERER=gles2`) and `quickshell`
+    (`MESA_LOADER_DRIVER_OVERRIDE=zink`, `GSK_RENDERER=vulkan`,
+    `QSG_NO_DEPTH_BUFFER=1`, `QSG_NO_STENCIL_BUFFER=1`) ran hardware-accelerated
+    on `/dev/dri/renderD128` with zero GPU faults.
+  - **Warm-boot wall-charger charging:** native `apple,d2089-tristar-charger`
+    automatically negotiated `[BrickID]` at `1500 mA` (vs `500 mA` on a host
+    USB `SDP` port), sustained `+379` to `+915 mA` net battery charge (median
+    `~+789 mA` with screen on) across a 5-minute soak (`50% -> 56%`,
+    `530 -> 594 mAh`, `4.133 -> 4.194 V`, `29.3 -> 29.7 C`), and recovered
+    cleanly across physical unplug and reconnect (`+664 -> +801 mA`, `56% ->
+    57%`, `4.183 V`, `29.4 C`) with zero kernel/PMIC faults.
+  - **M7 accelerometer & automatic screen rotation:** `apple-oscar-accel` +
+    `iio-sensor-proxy` + `arch-ipad-rotate-output` delivered live screen
+    rotation (`left-up -> 90`) on the M7 motion-triggered ring buffer
+    (`buffer/enable=1`) at `~0.3-0.7%` CPU (avoiding the `~11-16%` CPU sysfs
+    polling fallback via a persisted `iio-sensor-proxy` `ExecStartPre`
+    buffer-prime drop-in).
+  - **FP cooldown & background tuning:** lowering `v116_runtime_signed`
+    `slice_cooldown_us` from `250` to `0` improved a 2-core FP+syscall+`fsync`
+    benchmark by **1.94x** (`4,071 ms -> 2,103 ms`) with `11,958,596+` total
+    calls (`fail=0`, `wt_latched=0`, `kpp_hits=0`), persisted via
+    `/etc/tmpfiles.d/j72-v116-tuning.conf`, alongside disabling unused
+    `omarchy.agents` background collectors in `shell.json`.
 
-Sustained wall-charger charging in warm-boot Omarchy-A remains unqualified,
-so retained iOS remains the required charging and recovery fallback.
+Retained iOS remains kept as a recovery and fallback partition while broader
+charger/100% termination, `apple-vxd` H.264 firmware, and sleep/suspend resume
+work continue.
 
 ## Handoff architecture
 
