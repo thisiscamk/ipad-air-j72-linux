@@ -303,6 +303,15 @@ j72_v13_direct_m1n1_start:
     mov x3, xzr
     ldr x16, [x8, #0x20]            /* image_pa (0x80c000000) */
     add x16, x16, #0x800            /* m1n1 entry = image_pa + 0x800 (0x80c000800) */
+#ifndef HOST_UNIT_TEST
+    /* Commit CPU1 routing only after all refusal paths and the USB witness. */
+    add x9, x16, #0xfc             /* m1n1 _start_cpu = image_pa + 0x8fc */
+    str x9, [x17, #120]
+    add x10, x17, #120
+    dc cvac, x10
+    dsb sy
+    isb
+#endif
     do_terminal_branch x16
 
 .Lpark:

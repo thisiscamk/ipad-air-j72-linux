@@ -1,17 +1,19 @@
 # A7 computer-free warm-boot source map
 
-Updated 22 December 2026. These are **text-only source snapshots** from the
+Updated 23 December 2026. These are **text-only source snapshots** from the
 owner's iPad4,2 / J72AP work. Read the [technical account](../../COMPUTER-FREE-BOOT.md)
 for live evidence and qualification limits. The original
 [one-shot state helper](one_shot_state.py) and
 [test](test_one_shot_state.py) remain intact; that Python helper models the
-earlier safety core and is not the V159 iOS worker or attempt journal.
+earlier safety core and is not the current standalone iOS worker or attempt
+journal.
 
 | Directory | Contents | Role |
 | --- | --- | --- |
-| [kernel-fp-runtime](kernel-fp-runtime/) | Six C/header/assembly/Makefile source files from the V152 signed runtime | Discover live XNU slide, enter signed XNU EL1 for CPACR, and transparently rearm unmodified EL0 FP/NEON |
-| [warmboot-init](warmboot-init/) | V159 /init, explicit FP test assembly, original MMIO C display code, no-FP audit script | Restore and hash the sleep-hook page, configure runtime, bring up display/ASP, mount root RW, and switch root unattended |
-| [ios-launcher](ios-launcher/) | UIKit app, privileged worker, shared protocol/hash/lock code, selected V159 handoff C/assembly and C tests | Verify selected artifacts, serialize attempts, stage/read back owned regions and enter the warm-boot path |
+| [kernel-patches](kernel-patches/) | Watchtower FP hook patch (6 files), warm-boot `drivers/block/asp.c` `0x81`+`0x1b` patch, and `j72-ttbr1-dummy@83d1f0000` DTS reserved-memory patch | Patch Dec 22 `7.3.0-rc1-orchard-apple-4k` and J72 DTB for transparent FP hooks, warm-boot ASP init, and hardened TTBR1 pruning |
+| [kernel-fp-runtime](kernel-fp-runtime/) | Six C/header/assembly/Makefile source files from the V163c SMP signed runtime | Discover live XNU slide, enter signed XNU EL1 for CPACR, transparently rearm EL0 FP/NEON per CPU using `AIC_TARGET_CPU` steering |
+| [warmboot-init](warmboot-init/) | V162/V163c `/init`, explicit FP test assembly, original MMIO C display code, no-FP audit script | Hardened dummy-L3 TTBR1 prune, sleep-hook page restore, runtime setup, display/ASP bring-up, auto GPU & Speaker Audio, RW root mount, and unattended `switch_root` |
+| [ios-launcher](ios-launcher/) | UIKit app, privileged worker, shared protocol/hash/lock code, V163c handoff C/assembly, CPU1 wake bridge (`bridge-owned-entry-v163-smp.S`), cable-less power policy (`power_policy_v163b.c`), and C tests | Verify selected artifacts, serialize attempts, allow cable-less battery boots (>=50%), stage/read back owned regions, and route CPU0/CPU1 into `m1n1` |
 
 The display include was renamed from `v157_display.inc` to
 `j72_warmboot_display.h`; its include line in `/init` changed. The diagnostic
@@ -22,12 +24,13 @@ numeric tables, with no embedded firmware, panel calibration blob or binary
 asset. The no-FP audit takes the path to **your own** built asset as a command
 argument; it does not carry a local workspace path.
 
-The V159 worker is built without `-DBO_QUALIFICATION_ONCE`.
-`route_a_attempt_evidence_v43.c` opens the journal with `O_TRUNC`; the
-exclusive handoff lock still serializes active attempts. The C source and
-tests implement repeat launch, but a second consecutive no-reinstall hardware
-launch has not been qualified. The Python `one_shot_state.py` remains a
-separate, intentionally one-shot reference.
+The standalone worker is built without `-DBO_QUALIFICATION_ONCE`, and
+`route_a_attempt_evidence_v43.c` opens the journal with `O_TRUNC` while the
+exclusive handoff lock serializes active attempts. Consecutive repeatable
+launches have been verified live in V161/V162. `power_policy_v163b.c` removes
+the `external_connected == 1` pre-boot gate while retaining battery-installed,
+>=50% charge, and temperature safety checks. The Python `one_shot_state.py`
+remains a separate, intentionally one-shot reference.
 
 ## Build boundaries
 

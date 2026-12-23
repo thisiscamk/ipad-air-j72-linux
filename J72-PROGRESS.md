@@ -1,6 +1,6 @@
 # Current J72 status
 
-Updated 22 December 2026. This page supersedes the dated reports; it separates
+Updated 23 December 2026. This page supersedes the dated reports; it separates
 physical-device results from host preparation. [Start guide](QUICKSTART.md).
 
 ## What changed after 20 November
@@ -22,7 +22,7 @@ physical-device results from host preparation. [Start guide](QUICKSTART.md).
   independent pre-desktop and Labwc/Quickshell passes completed probe, compute
   and checked-triangle rendering with zero faults and a fresh desktop frame.
 
-## Computer-free boot: 9–22 December 2026
+## Computer-free boot: 9–23 December 2026
 
 The December investigation moved from a verified but non-booting iOS sleep
 handoff to a live Omarchy-A warm boot. The [technical account](COMPUTER-FREE-BOOT.md)
@@ -36,16 +36,14 @@ records the architecture, source and precise evidence boundaries.
 | 20–21 December | The signed runtime gained transparent FP/NEON handling for unmodified userspace, dynamic live-slide discovery, and AIC tock method 3. No kernel or DTB rebuild was needed for the later graphical qualification. |
 | 22 December, V154–V155 | A no-FP `/dev/kmsg` forwarder exposed Watchtower `0xbf575401` with `far = 0xfffffff0075ab000 + slide`. The cause was our un-restored sleep-hook word at physical `0x803bab014`. Restoring three original words and verifying the page digest became a gate before the runtime module loads. |
 | 22 December, V157 | Raised iBEC scatter quarantine cap 32 to 128. The repaired handoff reached installed Omarchy-A; the 300-second run reported `2,974,408 / 2,974,408` signed calls, `fail=0`, `kpp_hits=0`, `wt_latched=0`, graphical target active and a photographed Quickshell lock screen. The owner later unlocked and used the live desktop. |
-| 22 December, V158–V159 | The repeat-capable standalone build removed the worker's one-shot build lockout, changed the attempt journal to `O_TRUNC`, corrected V158's ext4 mount argument, used nonblocking optional `ttyGS0`, and ran automatic bring-up through installed-root systemd. V159 reported `restore_rc=0`, `mountrw_rc=0` and `rw_probe_rc=0` with write/`fsync`/readback on `/dev/asp0n1p3`; Linux USB networking and SSH remained active. The owner later observed a bright desktop. |
+| 22 December, V158–V159 | The repeat-capable standalone build removed the worker's one-shot build lockout, changed the attempt journal to `O_TRUNC`, corrected V158's ext4 mount argument, used nonblocking optional `ttyGS0`, and ran automatic bring-up through installed-root systemd. V159 reported `restore_rc=0`, `mountrw_rc=0` and `rw_probe_rc=0` with write/`fsync`/readback on `/dev/asp0n1p3`; Linux USB networking and SSH remained active. |
+| 22–23 December, V160–V161 | Rebuilt on Dec 22 `7.3.0-rc1-orchard-apple-4k` with the 6-file Watchtower FP hook patch and source-level `drivers/block/asp.c` warm-boot `ASP_CMD_POWER_DIES (0x81)` + `ASP_CMD_OPEN (0x1b)`. Verified live Vulkan compute (`vkCmdFillBuffer 1024/1024` on PowerVR A7 GPU with `exp_hw_support=1`) and live 48 kHz stereo speaker ALSA DMA playback on the warm-boot path. |
+| 23 December, V162 (`0.5.204`) | **Live verified & repeatable:** auto-enabled PowerVR A7 GPU (`/dev/dri/card2`, `/dev/dri/renderD128`) and Speaker Audio (`card 0: iPad Air Speakers`), plus hardened `do_ttbr1_prune_dyn` using an 8 KiB `no-map` reserved dummy L3 page (`j72-ttbr1-dummy@83d1f0000`) to eliminate the intermittent `0xbf575406` Watchtower race. Completed 300 s passive window (`J72_BOOT_CHECK mount=rw calls=1965460 fail=0 light=1/500000 batt=100/Discharging powerd=active graph=active`) with live Wayland desktop and USB SSH `172.16.42.1`. |
+| 23 December, V163–V163c (`0.5.205`–`0.5.207`) | **Live verified Dual-Core SMP + cable-less boot:** restored `m1n1`'s 4-byte `smp_start_secondaries()` call (`0x28da0`: `nop` -> `bl 0x2f91c`), added CPU1 wake-bridge routing and updated loader digest (`7ecca3c8...`), removed the pre-boot external-power cable gate (`power_policy_v163b.c`), and replaced global `AIC_MASK_SET/CLR` snapshotting with per-CPU `AIC_TARGET_CPU` steering in `v116_runtime_main.c` (fixing V163b's SMP `apple_asp_io_stuck`). Live over USB SSH (`172.16.42.1`): `SMP: Total of 2 processors activated` (`2x Cyclone`, `cpu/online: 0-1`), `apple_cyclone_pmu` (8 counters), PowerVR GPU + Speaker Audio + Wayland desktop, and simultaneous 2-core FP/NEON stress passing with `3,091,722 / 3,091,722` calls (`c0_ok=1,451,048`, `c1_ok=1,640,674`, `fail=0`, `wt_latched=0`, `aic_ref=0`). |
 
-V159's automated +290-second photo shows the splash, and its serial capture
-does not preserve an intact final graphical, signed-call or charging line.
-The later desktop observation is the owner's report. The repeat path is
-implemented and C-unit-tested but has not yet had a second consecutive live
-launch without reinstalling. Warm-boot wall-charger charging still needs a
-sustained measurement, so retained iOS remains the required fallback. Audio
-MCA, Rogue GPU, VXD and SIO are blacklisted on the warm-boot path, and
-sleep/suspend targets remain masked.
+Warm-boot wall-charger charging still needs a sustained measurement, so
+retained iOS remains the required fallback. `apple-vxd` remains blacklisted
+pending firmware provisioning, and sleep/suspend targets remain masked.
 
 ## Device and working system
 
@@ -78,7 +76,7 @@ sleep/suspend targets remain masked.
 | Accelerometer/rotation | Stock motion firmware setup, calibration and sampling producer were exercised | No delivered Linux samples or automatic rotation yet |
 | Sleep/resume | No end-to-end qualification claimed | Keep Stay Awake enabled during current tests |
 | Headphones/microphone/Bluetooth/cameras/cellular | No qualification claimed | Future work |
-| Computer-free startup | Live iOS-to-4 KiB Linux handoff, transparent signed-XNU FP/NEON, V157 graphical session and owner-unlocked desktop; V159 unattended RW installed-root boot with USB networking | Second consecutive no-reinstall launch and sustained warm-boot wall charging remain unqualified; warm-boot hardware blacklist and suspend masks apply |
+| Computer-free startup | V163c (`0.5.207`) live-verified repeatable dual-core SMP (`cpus_online=0-1`, `apple_cyclone_pmu`) warm boot with cable-less power policy, per-CPU `AIC_TARGET_CPU` steering, RW root, auto PowerVR GPU, auto Speaker Audio, hardened TTBR1 pruning, Wayland desktop, USB SSH (`172.16.42.1`), and simultaneous 2-core FP/NEON stress (`3,091,722` calls, `c0_ok=1,451,048`, `c1_ok=1,640,674`, `fail=0`, `wt_latched=0`) | Sustained warm-boot wall charging, `apple-vxd` firmware, Edge Mesa `libdisplay-info` rebuild, and suspend remain unqualified |
 
 ## Charging: autonomous on-device qualification
 

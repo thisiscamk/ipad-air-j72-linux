@@ -1,0 +1,14 @@
+--- a/arch/arm64/boot/dts/apple/s5l8960x-j72.dts
++++ b/arch/arm64/boot/dts/apple/s5l8960x-j72.dts
+@@ -1555,6 +1555,11 @@
+ 			reg = <0x08 0x5444000 0x00 0x3bc000>;
+ 		};
+ 
++		j72-ttbr1-dummy@83d1f0000 {
++			no-map;
++			reg = <0x08 0x3d1f0000 0x00 0x2000>;
++		};
++
+ 		ans-firmware {
+ 			reg = <0x00 0x00 0x00 0x00>;
+ 			no-map;

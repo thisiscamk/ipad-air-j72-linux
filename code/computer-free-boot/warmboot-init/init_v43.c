@@ -1498,7 +1498,7 @@ static int v157_discover_xnu_slide(int fd, uint64_t *slide_out,
     *signed_va_out = 0xfffffff0075a5848ULL + slide;
     *guard_lo_out = 0xfffffff003e00000ULL + slide;
     *guard_hi_out = *guard_lo_out + 0x5800000ULL;
-    wputs(fd, "V159_DYNAMIC_SLIDE slide="); wput_hex64(fd, slide, 8);
+    wputs(fd, "V163_DYNAMIC_SLIDE slide="); wput_hex64(fd, slide, 8);
     wputs(fd, " signed_va="); wput_hex64(fd, *signed_va_out, 16);
     wputs(fd, " guard_lo="); wput_hex64(fd, *guard_lo_out, 16);
     wputs(fd, " guard_hi="); wput_hex64(fd, *guard_hi_out, 16);
@@ -1598,7 +1598,8 @@ static void v113_add(struct v113_spans *s, unsigned cap,
 static int v111_pa_preserved(uint64_t pa)
 {
     return (pa >= 0x800600000ULL && pa < 0x805428000ULL) ||
-           (pa >= 0x805444000ULL && pa < 0x805800000ULL);
+           (pa >= 0x805444000ULL && pa < 0x805800000ULL) ||
+           (pa >= 0x83d1f0000ULL && pa < 0x83d1f2000ULL);
 }
 
 static void v113_outside(struct v113_spans *s, uint64_t pa, uint64_t va, uint64_t size)
@@ -1723,6 +1724,11 @@ done:
     wputs(fd, "TTBR1_AUDIT_END\r\n");
 }
 
+#define V163_DUMMY_L3_PA   0x83d1f0000ULL
+#define V163_DUMMY_DATA_PA 0x83d1f1000ULL
+#define V163_DUMMY_L2_DESC 0x83d1f0003ULL
+#define V163_DUMMY_L3_DESC 0x006000083d1f1703ULL
+
 static int do_ttbr1_prune_dyn(int fd)
 {
     uint8_t root[4096];
@@ -1732,6 +1738,26 @@ static int do_ttbr1_prune_dyn(int fd)
     if (read_phys_4k(0x80544d000ULL, root)) { rc = -1; goto out; }
     int mfd = (int)sc4(SYS_openat, AT_FDCWD, (long)"/dev/mem", O_RDWR, 0);
     if (mfd < 0) { rc = mfd; goto out; }
+    long dummy_map = sc6(SYS_mmap, 0, 8192, PROT_READ | PROT_WRITE,
+                         MAP_SHARED, mfd, (long)V163_DUMMY_L3_PA);
+    if (dummy_map < 0 && dummy_map > -4096) {
+        rc = (int)dummy_map;
+        sc1(SYS_close, mfd);
+        goto out;
+    }
+    volatile uint64_t *dummy_l3 = (volatile uint64_t *)dummy_map;
+    volatile uint64_t *dummy_data = dummy_l3 + 512;
+    for (unsigned i = 0; i < 512; ++i) dummy_data[i] = 0ULL;
+    for (unsigned i = 0; i < 512; ++i) dummy_l3[i] = V163_DUMMY_L3_DESC;
+    __asm__ volatile("dsb sy" ::: "memory");
+    if (dummy_data[0] != 0ULL || dummy_data[511] != 0ULL ||
+        dummy_l3[0] != V163_DUMMY_L3_DESC ||
+        dummy_l3[511] != V163_DUMMY_L3_DESC) {
+        verify_err++;
+        rc = -2;
+    }
+    sc2(SYS_munmap, dummy_map, 8192);
+    if (rc) { sc1(SYS_close, mfd); goto out; }
     for (unsigned l1 = 0; l1 < 256; ++l1) {
         uint64_t d1 = ((const uint64_t *)root)[l1];
         if ((d1 & 3ULL) != 3ULL) continue;
@@ -1754,9 +1780,9 @@ static int do_ttbr1_prune_dyn(int fd)
                 (va >= v157_guard_lo && va < v157_guard_hi)) {
                 skipped_guard++; continue;
             }
-            l2_map[l2] = 0ULL;
+            l2_map[l2] = V163_DUMMY_L2_DESC;
             __asm__ volatile("dsb sy" ::: "memory");
-            if (l2_map[l2] != 0ULL) { verify_err++; rc = -2; }
+            if (l2_map[l2] != V163_DUMMY_L2_DESC) { verify_err++; rc = -2; }
             else pruned_l2++;
         }
         sc2(SYS_munmap, map, 4096);
@@ -1768,6 +1794,7 @@ out:
     wputs(fd, " skipped_guard="); wput_int(fd, skipped_guard);
     wputs(fd, " l1_outside="); wput_int(fd, l1_outside);
     wputs(fd, " verify_err="); wput_int(fd, verify_err);
+    wputs(fd, " dummy_l3=0x083d1f0000");
     wputs(fd, " rc="); wput_int(fd, rc); wputs(fd, "\r\n");
     wputs(fd, "TTBR1_STATIC_GUARD lo="); wput_hex64(fd, v157_guard_lo, 16);
     wputs(fd, " hi="); wput_hex64(fd, v157_guard_hi, 16); wputs(fd, "\r\n");
@@ -2296,17 +2323,17 @@ static long v157_read_file(const char *path, char *buf, size_t cap)
     return n;
 }
 
-static int v159_newroot_is_asp_rw(void)
+static int v163_newroot_is_asp_rw(void)
 {
     char buf[8192]; long n = v157_read_file("/proc/mounts", buf, sizeof(buf));
     return n > 0 && v157_contains(buf, (size_t)n,
         "/dev/asp0n1p3 /newroot ext4 rw,");
 }
 
-static long v159_asp_rw_probe(void)
+static long v163_asp_rw_probe(void)
 {
     static const char path[] = "/newroot/tmp/.j72-rw-probe";
-    static const char expected[] = "V159_ASP_RW_OK!\n";
+    static const char expected[] = "V163_ASP_RW_OK!\n";
     char actual[sizeof(expected)-1];
     long rc = sc3(SYS_mkdirat, AT_FDCWD, (long)"/newroot/tmp", 01777);
     if (rc && rc != -17) return rc;
@@ -2366,7 +2393,7 @@ static void v157_auto_bringup(void)
     v157_slide_rc = v157_discover_xnu_slide(-1,
         &v157_slide, &v157_signed_va, &v157_guard_lo, &v157_guard_hi);
     if (!v157_slide_rc) v157_format_module_params(v157_signed_va);
-    wputs(-1, "V159_DYNAMIC_SLIDE_RC "); wput_int(-1, v157_slide_rc);
+    wputs(-1, "V163_DYNAMIC_SLIDE_RC "); wput_int(-1, v157_slide_rc);
     wputs(-1, "\r\n");
     if (!v157_slide_rc) {
         wputs(-1, "TTBR1_AUDIT_PRE\r\n");
@@ -2420,11 +2447,11 @@ static void v157_auto_bringup(void)
         v157_auto.mountrw_rc = (rc && rc != -17) ? rc :
             sc5(SYS_mount, (long)"/dev/asp0n1p3", (long)"/newroot",
                 (long)"ext4", 0, 0);
-        if (!v157_auto.mountrw_rc && !v159_newroot_is_asp_rw())
+        if (!v157_auto.mountrw_rc && !v163_newroot_is_asp_rw())
             v157_auto.mountrw_rc = -5;
     } else v157_auto.mountrw_rc = v157_auto.asp_part_rc;
     v157_auto.rw_probe_rc = v157_auto.mountrw_rc;
-    if (!v157_auto.rw_probe_rc) v157_auto.rw_probe_rc = v159_asp_rw_probe();
+    if (!v157_auto.rw_probe_rc) v157_auto.rw_probe_rc = v163_asp_rw_probe();
     v157_auto.fwpath_rc = v157_auto.rw_probe_rc;
     if (!v157_auto.fwpath_rc) {
         static const char *const src[] = {"/dev","/proc","/sys"};
@@ -2452,7 +2479,7 @@ static void v157_auto_bringup(void)
 static void v157_auto_status(int fd)
 {
     v157_check_xnu_frames(fd, "auto");
-    wputs(fd, "V159_AUTO_STATUS disp_rc="); wput_int(fd,v157_auto.disp_rc);
+    wputs(fd, "V163_AUTO_STATUS disp_rc="); wput_int(fd,v157_auto.disp_rc);
     wputs(fd, " slide_rc="); wput_int(fd,v157_slide_rc);
     wputs(fd, " prune_rc="); wput_int(fd,v157_auto.prune_rc);
     wputs(fd, " restore_rc="); wput_int(fd,v157_auto.restore_rc);
@@ -2464,23 +2491,30 @@ static void v157_auto_status(int fd)
     wputs(fd, " asp_part_rc="); wput_int(fd,v157_auto.asp_part_rc);
     wputs(fd, " mountrw_rc="); wput_int(fd,v157_auto.mountrw_rc);
     wputs(fd, " rw_probe_rc="); wput_int(fd,v157_auto.rw_probe_rc);
-    wputs(fd, " fwpath_rc="); wput_int(fd,v157_auto.fwpath_rc); wputs(fd,"\r\n");
+    wputs(fd, " fwpath_rc="); wput_int(fd,v157_auto.fwpath_rc);
+    {
+        char cpus[16]; long n = v157_read_file("/sys/devices/system/cpu/online", cpus, sizeof(cpus));
+        wputs(fd, " cpus_online=");
+        if (n > 0) { for (long i = 0; i < n; ++i) if (cpus[i] == '\n') cpus[i] = 0; wputs(fd, cpus); }
+        else wputs(fd, "?");
+    }
+    wputs(fd,"\r\n");
     wputs(fd, "V157_WIFI_PMU wifi_pmu_rc=");wput_int(fd,v157_auto.wifi_pmu_rc);
     wputs(fd," wifi_pmu_before=");wput_int(fd,v157_wifi_pmu_before);
     wputs(fd," wifi_pmu_after=");wput_int(fd,v157_wifi_pmu_after);wputs(fd,"\r\n");
     if (!v157_slide_rc) {
-        wputs(fd, "V159_DYNAMIC_SLIDE slide="); wput_hex64(fd,v157_slide,8);
+        wputs(fd, "V163_DYNAMIC_SLIDE slide="); wput_hex64(fd,v157_slide,8);
         wputs(fd," signed_va="); wput_hex64(fd,v157_signed_va,16);
         wputs(fd," guard_lo="); wput_hex64(fd,v157_guard_lo,16);
         wputs(fd," guard_hi="); wput_hex64(fd,v157_guard_hi,16);
         wputs(fd," matches=1 rc=0\r\n");
     }
-    wputs(fd, v157_early_buf); wputs(fd, "V159_AUTO_STATUS_END\r\n");
+    wputs(fd, v157_early_buf); wputs(fd, "V163_AUTO_STATUS_END\r\n");
 }
 
 static int run_chroot_newroot_cmd(int fd, const char *label, const char *sh_cmd, uint64_t timeout_s)
 {
-    if (!v159_newroot_is_asp_rw()) {
+    if (!v163_newroot_is_asp_rw()) {
         wputs(fd, "V157_"); wputs(fd,label); wputs(fd," rejected_mount_state\r\n"); return -1;
     }
     int pipefd[2], status=-1, eof=0; size_t total=0;
@@ -2579,7 +2613,7 @@ static void v157_teardown(int fd)
     wputs(fd,"TEARDOWN_OMARCHY_DONE\r\n");
 }
 
-static void v159_log(int sfd, const char *msg)
+static void v163_log(int sfd, const char *msg)
 {
     long tty = sc4(SYS_openat, AT_FDCWD, (long)"/dev/tty0", O_WRONLY | O_NONBLOCK, 0);
     if (tty >= 0) { wputs((int)tty, msg); sc1(SYS_close, tty); }
@@ -2588,7 +2622,7 @@ static void v159_log(int sfd, const char *msg)
     if (kfd >= 0) { wputs((int)kfd, msg); sc1(SYS_close, kfd); }
 }
 
-static void v159_kmsg_forwarder(int ready_fd)
+static void v163_kmsg_forwarder(int ready_fd)
 {
     char kbuf[1024];
     long kfd, sfd = -1;
@@ -2609,14 +2643,14 @@ static void v159_kmsg_forwarder(int ready_fd)
             if (sfd < 0) sfd = sc4(SYS_openat, AT_FDCWD,
                 (long)"/newroot/dev/ttyGS0", O_WRONLY | O_NONBLOCK, 0);
             if (sfd >= 0) {
-                wputs((int)sfd, "\r\n[V159_KMSG] ");
+                wputs((int)sfd, "\r\n[V163_KMSG] ");
                 write_all((int)sfd, kbuf, (size_t)n);
             }
         }
     }
 }
 
-static int v159_write_config(const char *path, const char *contents)
+static int v163_write_config(const char *path, const char *contents)
 {
     long fd = sc4(SYS_openat, AT_FDCWD, (long)path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return -1;
@@ -2627,7 +2661,7 @@ static int v159_write_config(const char *path, const char *contents)
     return written == (long)n && !synced && !closed ? 0 : -1;
 }
 
-static int v159_unmask(const char *path)
+static int v163_unmask(const char *path)
 {
     char target[32];
     long n = sc4(SYS_readlinkat, AT_FDCWD, (long)path, (long)target, sizeof(target)-1);
@@ -2638,12 +2672,11 @@ static int v159_unmask(const char *path)
     return sc3(SYS_unlinkat, AT_FDCWD, (long)path, 0) == 0 ? 0 : -1;
 }
 
-static int v159_boot_omarchy(int sfd)
+static int v163_boot_omarchy(int sfd)
 {
     static const char *const masks[] = {
         "/newroot/etc/systemd/system/systemd-fsck-root.service",
         "/newroot/etc/systemd/system/orchard-a7-wifi.service",
-        "/newroot/etc/systemd/system/orchard-j72-audio.service",
         "/newroot/etc/systemd/system/sleep.target",
         "/newroot/etc/systemd/system/suspend.target",
         "/newroot/etc/systemd/system/systemd-suspend.service",
@@ -2651,19 +2684,16 @@ static int v159_boot_omarchy(int sfd)
     static const char *const unmasks[] = {
         "/newroot/etc/systemd/system/omarchy-powerd.service",
         "/newroot/etc/systemd/system/systemd-remount-fs.service",
-        "/newroot/etc/systemd/system/serial-getty@ttyGS0.service"};
+        "/newroot/etc/systemd/system/serial-getty@ttyGS0.service",
+        "/newroot/etc/systemd/system/orchard-j72-audio.service"};
     static const char blacklist[] =
-        "blacklist powervr\ninstall powervr /bin/true\n"
-        "blacklist apple_vxd\ninstall apple_vxd /bin/true\n"
-        "blacklist apple_sio\ninstall apple_sio /bin/true\n"
-        "blacklist apple_sio_dma\ninstall apple_sio_dma /bin/true\n"
-        "blacklist snd_soc_apple_s8000_mca\ninstall snd_soc_apple_s8000_mca /bin/true\n";
+        "blacklist apple_vxd\ninstall apple_vxd /bin/true\n";
     static const char telemetry[] =
         "#!/bin/sh\n"
         "for delay in 30 60 90 100; do\n"
         "  sleep \"$delay\"\n"
         "  { echo J72_BOOT_CHECK_$(date +%s); findmnt /; "
-        "cat /sys/module/v116_runtime_signed/parameters/stats 2>/dev/null; "
+        "cat /sys/devices/system/cpu/online 2>/dev/null; cat /sys/module/v116_runtime_signed/parameters/stats 2>/dev/null; "
         "for d in lightning battery; do for f in /sys/class/power_supply/$d/*; do "
         "[ -f \"$f\" ] && { printf '%s=' \"$f\"; cat \"$f\" 2>/dev/null; }; "
         "done; done; systemctl is-active graphical.target omarchy-powerd.service; "
@@ -2673,19 +2703,20 @@ static int v159_boot_omarchy(int sfd)
         "  calls=; fail=; for field in $stats; do case $field in calls=*) calls=${field#calls=} ;; fail=*) fail=${field#fail=} ;; esac; done\n"
         "  mount=$(findmnt -n -o OPTIONS / 2>/dev/null || true)\n"
         "  case ,$mount, in *,rw,*) mount=rw ;; *) mount=ro ;; esac\n"
+        "  cpus_online=$(cat /sys/devices/system/cpu/online 2>/dev/null || echo '?')\n"
         "  light=$(cat /sys/class/power_supply/lightning/online 2>/dev/null || echo '?')\n"
         "  limit=$(cat /sys/class/power_supply/lightning/input_current_limit 2>/dev/null || echo '?')\n"
         "  cap=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo '?')\n"
         "  batt=$(cat /sys/class/power_supply/battery/status 2>/dev/null || echo '?')\n"
         "  powerd=$(systemctl is-active omarchy-powerd.service 2>/dev/null || true)\n"
         "  graph=$(systemctl is-active graphical.target 2>/dev/null || true)\n"
-        "  echo \"J72_BOOT_CHECK mount=$mount calls=${calls:-?} fail=${fail:-?} light=$light/$limit batt=$cap/$batt powerd=${powerd:-?} graph=${graph:-?}\" > /dev/kmsg\n"
+        "  echo \"J72_BOOT_CHECK cpus_online=$cpus_online mount=$mount calls=${calls:-?} fail=${fail:-?} light=$light/$limit batt=$cap/$batt powerd=${powerd:-?} graph=${graph:-?}\" > /dev/kmsg\n"
         "done\n";
     static const char unit[] =
         "[Unit]\nDescription=J72 standalone boot checks\nAfter=multi-user.target\n"
         "[Service]\nType=simple\nExecStart=/bin/sh /usr/local/sbin/j72-boot-check.sh\n"
         "[Install]\nWantedBy=multi-user.target\n";
-    if (!v159_newroot_is_asp_rw() || v157_auto.rw_probe_rc ||
+    if (!v163_newroot_is_asp_rw() || v157_auto.rw_probe_rc ||
         v157_auto.restore_rc || v157_auto.v116_rc || v157_auto.fp_cfg_rc ||
         v157_auto.fwpath_rc) goto reject;
     long init = sc4(SYS_openat, AT_FDCWD, (long)"/newroot/sbin/init", O_RDONLY, 0);
@@ -2699,18 +2730,20 @@ static int v159_boot_omarchy(int sfd)
         long rc = sc3(SYS_mkdirat, AT_FDCWD, (long)dirs[i], 0755);
         if (rc && rc != -17) goto reject;
     }
-    if (v159_write_config("/newroot/etc/sysctl.d/99-j72-warmboot-nocore.conf",
+    if (v163_write_config("/newroot/etc/sysctl.d/99-j72-warmboot-nocore.conf",
             "kernel.core_pattern = |/bin/false\nkernel.panic = 60\n") ||
-        v159_write_config("/newroot/etc/modprobe.d/j72-warmboot-blacklist.conf", blacklist) ||
-        v159_write_config("/newroot/usr/local/sbin/j72-boot-check.sh", telemetry) ||
-        v159_write_config("/newroot/etc/systemd/system/j72-boot-check.service", unit)) goto reject;
+        v163_write_config("/newroot/etc/modprobe.d/j72-warmboot-blacklist.conf", blacklist) ||
+        v163_write_config("/newroot/etc/modprobe.d/j72-powervr.conf",
+            "options powervr exp_hw_support=1\n") ||
+        v163_write_config("/newroot/usr/local/sbin/j72-boot-check.sh", telemetry) ||
+        v163_write_config("/newroot/etc/systemd/system/j72-boot-check.service", unit)) goto reject;
     for (unsigned i=0; i<sizeof(masks)/sizeof(masks[0]); ++i) {
         long rc = sc3(SYS_unlinkat, AT_FDCWD, (long)masks[i], 0);
         if (rc && rc != -2) goto reject;
         if (sc3(SYS_symlinkat, (long)"/dev/null", AT_FDCWD, (long)masks[i])) goto reject;
     }
     for (unsigned i=0; i<sizeof(unmasks)/sizeof(unmasks[0]); ++i)
-        if (v159_unmask(unmasks[i])) goto reject;
+        if (v163_unmask(unmasks[i])) goto reject;
     static const char *const want =
         "/newroot/etc/systemd/system/multi-user.target.wants/j72-boot-check.service";
     long rc = sc3(SYS_unlinkat, AT_FDCWD, (long)want, 0);
@@ -2719,7 +2752,7 @@ static int v159_boot_omarchy(int sfd)
     if (write_file_str("/proc/sys/kernel/panic", "60\n") != 3 ||
         write_file_str("/proc/sys/kernel/core_pattern", "|/bin/false\n") != 12) goto reject;
     (void)sc1(SYS_sync, 0);
-    v159_log(sfd, "V159_SWITCH_ROOT_GO\n");
+    v163_log(sfd, "V163_SWITCH_ROOT_GO\n");
     msleep(200);
     if (write_file_str("/sys/module/firmware_class/parameters/path", "\n") != 1) goto failed;
     if (sfd >= 0) { sc1(SYS_close, sfd); sfd = -1; }
@@ -2736,7 +2769,7 @@ static int v159_boot_omarchy(int sfd)
     int ready_pipe[2];
     if (sc2(SYS_pipe2, (long)ready_pipe, 0) < 0) goto failed;
     long forwarder = sc5(SYS_clone, SIGCHLD, 0, 0, 0, 0);
-    if (forwarder == 0) { sc1(SYS_close, ready_pipe[0]); v159_kmsg_forwarder(ready_pipe[1]); sc1(SYS_exit, 0); }
+    if (forwarder == 0) { sc1(SYS_close, ready_pipe[0]); v163_kmsg_forwarder(ready_pipe[1]); sc1(SYS_exit, 0); }
     sc1(SYS_close, ready_pipe[1]);
     if (forwarder < 0) { sc1(SYS_close, ready_pipe[0]); goto failed; }
     char ready_byte = 0;
@@ -2747,14 +2780,14 @@ static int v159_boot_omarchy(int sfd)
     char *envp[] = {(char*)"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 0};
     sc3(SYS_execve, (long)argv[0], (long)argv, (long)envp);
 failed:
-    v159_log(sfd, "V159_SWITCH_ROOT_FAILED\n");
+    v163_log(sfd, "V163_SWITCH_ROOT_FAILED\n");
     return -5;
 reject:
-    v159_log(sfd, "V159_SWITCH_ROOT_REFUSED\n");
+    v163_log(sfd, "V163_SWITCH_ROOT_REFUSED\n");
     return -22;
 }
 
-static void v159_standalone_boot(int sfd)
+static void v163_standalone_boot(int sfd)
 {
     long status_kmsg = sc4(SYS_openat, AT_FDCWD, (long)"/dev/kmsg",
         O_WRONLY | O_NONBLOCK, 0);
@@ -2766,7 +2799,7 @@ static void v159_standalone_boot(int sfd)
     if (v157_auto.disp_rc || v157_slide_rc || v157_auto.prune_rc ||
         v157_auto.restore_rc || v157_auto.v116_rc || v157_auto.fp_cfg_rc ||
         v157_auto.mountrw_rc || v157_auto.rw_probe_rc || v157_auto.fwpath_rc) {
-        v159_log(sfd, "V159_CRITICAL_BRINGUP_FAILURE v58> \n");
+        v163_log(sfd, "V163_CRITICAL_BRINGUP_FAILURE v58> \n");
         return;
     }
     (void)run_chroot_newroot_cmd(sfd, "TOUCH", "timeout 10 modprobe apple_z2", 20);
@@ -2786,7 +2819,7 @@ static void v159_standalone_boot(int sfd)
         "[ -f \"$cf\" ] && setfont \"$cf\" -C /dev/tty0 && break; done; "
         "for d in lightning battery; do for f in /sys/class/power_supply/$d/*; do "
         "[ -f \"$f\" ] && { printf '%s=' \"$f\"; cat \"$f\"; }; done; done", 80);
-    (void)v159_boot_omarchy(sfd);
+    (void)v163_boot_omarchy(sfd);
 }
 
 static void handle_cmd(int fd, char *line)
@@ -2816,7 +2849,7 @@ static void handle_cmd(int fd, char *line)
             "echo HW_PREBOOT_DONE";
         (void)run_chroot_newroot_cmd(fd,"HW_PREBOOT",cmd,65);
     } else if (streq(line,"boot_omarchy")) {
-        wputs(fd, "V159_ALREADY_AUTOMATIC\r\n");
+        wputs(fd, "V163_ALREADY_AUTOMATIC\r\n");
     } else if (streq(line, "hw_base")) {
         static const char cmd[] =
             "echo '=== MOUNTS ==='; grep -E 'asp0n1p3| /newroot | /run_ovl ' /proc/mounts; "
@@ -3097,10 +3130,10 @@ __attribute__((used)) void init_main(int argc, char **argv)
     }
 
     if (wd_rc >= 0) v157_auto_bringup();
-    else wputs(-1, "V159_AUTO_BRINGUP_SKIPPED wd0_failure\r\n");
+    else wputs(-1, "V163_AUTO_BRINGUP_SKIPPED wd0_failure\r\n");
     long optional_serial = sc4(SYS_openat, AT_FDCWD,
         (long)"/dev/ttyGS0", O_RDWR | O_NONBLOCK, 0);
-    if (wd_rc >= 0) v159_standalone_boot((int)optional_serial);
+    if (wd_rc >= 0) v163_standalone_boot((int)optional_serial);
     if (optional_serial >= 0) sc1(SYS_close, optional_serial);
 
     for (;;) {

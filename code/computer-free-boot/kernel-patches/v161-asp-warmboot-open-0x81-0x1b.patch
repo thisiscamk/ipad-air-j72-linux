@@ -1,0 +1,87 @@
+--- a/drivers/block/asp.c
++++ b/drivers/block/asp.c
+@@ -92,6 +92,8 @@
+ #define ASP_CMD_FORMAT_CLEAR	0x18
+ 
+ #define ASP_CMD_WRITE_UNLOCK	0x19
++#define ASP_CMD_OPEN		0x1b
++#define ASP_CMD_POWER_DIES	0x81
+ 
+ #define ASP_CMD_OP_READ_LLB		0x30
+ #define ASP_CMD_OP_READ_FW		0x31
+@@ -290,6 +292,7 @@
+ 		case ASP_CMD_FORMAT_CLEAR:
+ 			return true;
+ 		case ASP_CMD_WRITE_UNLOCK:
++		case ASP_CMD_OPEN:
+ 			return false;
+ 		case ASP_CMD_OP_READ_LLB:
+ 		case ASP_CMD_OP_READ_FW:
+@@ -332,7 +335,7 @@
+ 		case 0x7e:
+ 		case 0x7f:
+ 		case 0x80:
+-		case 0x81:
++		case ASP_CMD_POWER_DIES:
+ 		case 0x82:
+ 		case 0x90:
+ 			return false;
+@@ -359,8 +362,9 @@
+ 
+ /*
+  * The only commands that may reach the controller: identify, the user
+- * area's read, write, unmap and flush, the write unlock, and reads of the
+- * auxiliary namespaces. The write unlock opens the whole controller, not
++ * area's read, write, unmap and flush, die power, controller open, the write
++ * unlock, and reads of the auxiliary namespaces. The write unlock opens
++ * the whole controller, not
+  * one namespace, so this is what keeps writes to the auxiliary namespaces
+  * (0x40-0x48: LLB, firmware, defect maps, control bits, effaceable
+  * storage, NVRAM, SysCfg, panic log) and the format commands from ever
+@@ -376,6 +380,8 @@
+ 	case ASP_CMD_UNMAP:
+ 	case ASP_CMD_FLUSH:
+ 	case ASP_CMD_WRITE_UNLOCK:
++	case ASP_CMD_OPEN:
++	case ASP_CMD_POWER_DIES:
+ 	case ASP_CMD_OP_READ_LLB:
+ 	case ASP_CMD_OP_READ_FW:
+ 	case ASP_CMD_OP_READ_UTILDM:
+@@ -1030,6 +1036,37 @@
+ 
+ 	kfree(identify);
+ 
++	/* Fresh warm boots need both die channels powered before L2V opens. */
++	for (int i = 0; i < ASP_NUM_TAGS; i++) {
++		u32 *slot = asp->q + (i * ASP_TAG_SIZE) + ASP_CMD_HDR_SIZE;
++
++		slot[0] = 0;
++		slot[1] = 0;
++		slot[2] = 6;
++		slot[3] = 3;
++		slot[4] = 0;
++		for (int j = 5; j < 13; j++)
++			slot[j] = 1;
++	}
++
++	memset(cmd, 0, sizeof(*cmd));
++	cmd->op = ASP_CMD_POWER_DIES;
++	status = asp_submit_sync_admin_cmd(asp->admin_rq, cmd, NULL, 0);
++	if (status) {
++		dev_err(asp->dev, "could not power dies: %d", status);
++		ret = -EIO;
++		goto out_free_cmd;
++	}
++
++	memset(cmd, 0, sizeof(*cmd));
++	cmd->op = ASP_CMD_OPEN;
++	status = asp_submit_sync_admin_cmd(asp->admin_rq, cmd, NULL, 0);
++	if (status) {
++		dev_err(asp->dev, "could not open ASP: %d", status);
++		ret = -EIO;
++		goto out_free_cmd;
++	}
++
+ 	memset(cmd, 0, sizeof(*cmd));
+ 	cmd->op = ASP_CMD_WRITE_UNLOCK;
+ 	status = asp_submit_sync_admin_cmd(asp->admin_rq, cmd, NULL, 0);

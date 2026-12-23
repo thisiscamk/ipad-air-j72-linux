@@ -4,6 +4,7 @@
 #include <linux/module.h>
 #include <linux/gfp.h>
 #include <linux/mm.h>
+#include <linux/slab.h>
 #include <linux/printk.h>
 #include <linux/io.h>
 #include <linux/preempt.h>
@@ -54,6 +55,7 @@ extern struct srcu_struct j72_fp_hook_srcu;
 #define V116_VECTOR_RESUME_OFFSET 0x888
 #define V116_VECTOR_ABORT_OFFSET 0x890
 #define V116_VECTOR_CTX_OFFSET 0x898
+#define V116_MAX_CPUS 2
 
 extern const u8 v116_low_blob[], v116_low_blob_end[];
 extern const u8 v116_vector_blob[], v116_vector_blob_end[];
@@ -100,6 +102,8 @@ struct v116_pages {
 	struct page *root, *l2, *l3, *aic_l2, *aic_l3, *payload, *ab_page;
 	u64 *root_va, *l2_va, *l3_va, *aic_l2_va, *aic_l3_va;
 	phys_addr_t code_pa;
+	phys_addr_t fake_page_pa;
+	struct v116_context *ctx;
 };
 
 static u64 v116_index(u64 va, unsigned shift, bool xnu_root)
@@ -286,8 +290,14 @@ static bool v116_xnu_walk(void)
 		v116_read_phys32(0x803ba597cULL, &opcode) && opcode == 0xd69f03e0U;
 }
 
-static struct v116_pages v116_p;
-static struct v116_context *v116_ctx;
+struct v116_cpu_state {
+	struct v116_pages p;
+	bool slice_active;
+	u32 saved_target_bits[32];
+	u64 slice_start_ticks, last_slice_end_ticks;
+	u64 calls, ok, fail, slices_begun, slices_ended;
+};
+static struct v116_cpu_state *v116_cpus;
 static u8 *v116_va_5a0000;
 static u64 *v116_va_l3_5a6000;
 static u8 *v116_va_lo, *v116_va_fl, *v116_va_hi;
@@ -299,12 +309,11 @@ static unsigned int v116_l3_idx_5a6000;
 static u64 v116_blk_init[16], v116_pte6_init;
 static void __iomem *v116_wd;
 static void __iomem *v116_aic;
+static unsigned int v116_nr_irq;
 static unsigned int v116_nr_words;
 static unsigned int v116_sw_irq = UINT_MAX;
 static DEFINE_RAW_SPINLOCK(v116_lock);
-static bool v116_slice_active;
-static u32 v116_slice_saved[32];
-static u64 v116_slice_start_ticks, v116_last_slice_end_ticks;
+static unsigned int v116_aic_mask_refcount;
 
 static inline unsigned long v116_lock_daif(void)
 {
@@ -321,6 +330,14 @@ static inline void v116_unlock_daif(unsigned long daif)
 	raw_spin_unlock(&v116_lock);
 	asm volatile("msr daif, %0\n\tisb" :: "r"(daif) : "memory");
 }
+
+static void v116_inc_stat(u64 *value)
+{
+	unsigned long daif = v116_lock_daif();
+
+	++*value;
+	v116_unlock_daif(daif);
+}
 static struct {
 	u64 calls, ok, fail, kpp_hits, kpp_recovered, kpp_exhausted;
 	u64 other_fail, first_kpp_call, last_kpp_dt_us, last_call_ticks;
@@ -336,6 +353,7 @@ static struct {
 	u64 cooldown_sleeps, sig_bails;
 	u32 last_op_mode, last_fail_mask;
 	bool first_recorded, first_logged, wt_latched, wt_logged;
+	u32 first_cpu, wt_cpu;
 	u64 first_call, first_phase, first_uvec, first_uesr, first_ufar;
 	u64 first_uelr, first_uspsr, first_usctlr, first_utcr;
 	u64 first_utpidr, first_linux_tpidr, first_ux0, first_ux1, first_ux2, first_ux3;
@@ -358,7 +376,7 @@ static void v116_log_first_vec_once(void)
 	u32 d0 = 0, d1 = 0, d2 = 0, d3 = 0;
 	unsigned int pte_eq, f5_eq = 0, f6_eq = 0, l1_eq, l2_eq, i;
 
-	if (!READ_ONCE(v116_stats.first_recorded))
+	if (!smp_load_acquire(&v116_stats.first_recorded))
 		return;
 	flags = v116_lock_daif();
 	if (!v116_stats.first_logged) {
@@ -414,8 +432,8 @@ static void v116_log_first_vec_once(void)
 	}
 	l1_eq = READ_ONCE(v116_va_l1_5a6000[v116_l1_idx_5a6000]) == v116_l1_init;
 	l2_eq = READ_ONCE(v116_va_l2_5a6000[v116_l2_idx_5a6000]) == v116_l2_init;
-	pr_emerg("v116-FV: c=%llu m=%u uv=%llu esr=%llx far=%llx elr=%llx\n",
-		v116_stats.first_call, v116_stats.first_mode,
+	pr_emerg("v116-FV: first_cpu=%u c=%llu m=%u uv=%llu esr=%llx far=%llx elr=%llx\n",
+		v116_stats.first_cpu, v116_stats.first_call, v116_stats.first_mode,
 		v116_stats.first_uvec, v116_stats.first_uesr,
 		v116_stats.first_ufar, v116_stats.first_uelr);
 	pr_emerg("v116-PG: blk_diff=%04x pte_eq=%u f5_eq=%u f6_eq=%u pte=%llx\n",
@@ -435,7 +453,7 @@ static void v116_log_wt_first_once(void)
 	bool log = false;
 
 	v116_log_first_vec_once();
-	if (!READ_ONCE(v116_stats.wt_latched))
+	if (!smp_load_acquire(&v116_stats.wt_latched))
 		return;
 	flags = v116_lock_daif();
 	if (!v116_stats.wt_logged) {
@@ -445,8 +463,8 @@ static void v116_log_wt_first_once(void)
 	v116_unlock_daif(flags);
 	if (!log)
 		return;
-	pr_emerg("v116-WT1: call=%llu mode=%u uv=%llu uesr=%llx\n",
-		v116_stats.wt_call, v116_stats.wt_mode,
+	pr_emerg("v116-WT1: first_cpu=%u call=%llu mode=%u uv=%llu uesr=%llx\n",
+		v116_stats.wt_cpu, v116_stats.wt_call, v116_stats.wt_mode,
 		v116_stats.wt_uvec, v116_stats.wt_uesr);
 	pr_emerg("v116-WT2: ufar=%llx uelr=%llx tpidr=%llx\n",
 		v116_stats.wt_ufar, v116_stats.wt_uelr,
@@ -483,7 +501,7 @@ static void v116_log_wt_latched(void)
 /* Call only after restoring DAIF and dropping v116_lock. */
 static void v116_log_fail(const char *where, int rc, bool is_kpp, unsigned int drains)
 {
-	static u64 log_count;
+	static atomic64_t log_count = ATOMIC64_INIT(0);
 	char msg[256];
 
 	scnprintf(msg, sizeof(msg),
@@ -496,7 +514,7 @@ static void v116_log_fail(const char *where, int rc, bool is_kpp, unsigned int d
 		v116_stats.uelr, v116_stats.first_uesr, v116_stats.first_ufar,
 		v116_stats.tock_evt, v116_wd ? readl(v116_wd + 0x1c) : 0xffffffffU,
 		drains, current->comm, task_pid_nr(current));
-	if (++log_count <= 8)
+	if (atomic64_inc_return(&log_count) <= 8)
 		pr_err("%s", msg);
 	else
 		pr_err_ratelimited("%s", msg);
@@ -529,6 +547,77 @@ static void v116_hw_mask_restore(const u32 saved[32])
 	asm volatile("isb" ::: "memory");
 }
 
+/*
+ * Per-CPU AIC_TARGET_CPU (0x3000 + irq * 4) steering:
+ * Never touch global AIC_MASK_SET/CLR (0x4100/0x4180) during SMP FP slices,
+ * avoiding the SMP race with AIC auto-mask on AIC_EVENT read and aic_irq_eoi()
+ * unmask, and allowing the other CPU to service HW IRQs (ASP, Wi-Fi, USB) live.
+ */
+static void v116_cpu_target_restore_locked(struct v116_cpu_state *state, u32 me)
+{
+	unsigned int irq;
+
+	for (irq = 0; irq < v116_nr_irq; ++irq) {
+		if (state->saved_target_bits[irq >> 5] & BIT(irq & 31)) {
+			u32 cur = readl_relaxed(v116_aic + 0x3000 + irq * 4);
+
+			if (cur == 0)
+				writel_relaxed(me, v116_aic + 0x3000 + irq * 4);
+		}
+	}
+	memset(state->saved_target_bits, 0, sizeof(state->saved_target_bits));
+	writel(BIT(0), v116_aic + 0x2028);
+	(void)readl(v116_aic + 0x2000);
+	dsb(sy);
+	asm volatile("isb" ::: "memory");
+}
+
+static bool v116_aic_acquire_locked(void)
+{
+	unsigned int cpu = raw_smp_processor_id();
+	struct v116_cpu_state *state;
+	u32 me;
+	unsigned int irq;
+
+	if (cpu >= V116_MAX_CPUS)
+		return false;
+	state = &v116_cpus[cpu];
+	me = BIT(readl(v116_aic + 0x2000));
+	memset(state->saved_target_bits, 0, sizeof(state->saved_target_bits));
+	for (irq = 0; irq < v116_nr_irq; ++irq) {
+		u32 tgt = readl_relaxed(v116_aic + 0x3000 + irq * 4);
+
+		if (tgt & me) {
+			state->saved_target_bits[irq >> 5] |= BIT(irq & 31);
+			writel_relaxed(tgt & ~me, v116_aic + 0x3000 + irq * 4);
+		}
+	}
+	writel(0xffffffffU, v116_aic + 0x2024);
+	(void)readl(v116_aic + 0x2000);
+	dsb(sy);
+	asm volatile("isb" ::: "memory");
+	if (read_sysreg(isr_el1) & BIT(7)) {
+		v116_cpu_target_restore_locked(state, me);
+		return false;
+	}
+	v116_aic_mask_refcount++;
+	return true;
+}
+
+static void v116_aic_release_locked(void)
+{
+	unsigned int cpu = raw_smp_processor_id();
+	u32 me;
+
+	if (WARN_ON_ONCE(!v116_aic_mask_refcount))
+		return;
+	if (cpu < V116_MAX_CPUS) {
+		me = BIT(readl(v116_aic + 0x2000));
+		v116_cpu_target_restore_locked(&v116_cpus[cpu], me);
+	}
+	v116_aic_mask_refcount--;
+}
+
 static unsigned int v116_poll_irq(bool asserted, u64 *last)
 {
 	unsigned int spins;
@@ -545,7 +634,14 @@ static unsigned int v116_poll_irq(bool asserted, u64 *last)
 static int v116_attempt_once_locked(u32 mode, u32 iters, bool *is_kpp)
 {
 	int rc;
-	struct v116_context *ctx = v116_ctx;
+	unsigned int cpu = raw_smp_processor_id();
+	struct v116_cpu_state *state;
+	struct v116_context *ctx;
+
+	if (cpu >= V116_MAX_CPUS)
+		return -EINVAL;
+	state = &v116_cpus[cpu];
+	ctx = state->p.ctx;
 
 	*is_kpp = false;
 	if (!ctx || !v116_wd || !v116_aic)
@@ -610,9 +706,10 @@ static int v116_attempt_once_locked(u32 mode, u32 iters, bool *is_kpp)
 	ctx->xnu_sctlr = use_xnu_sctlr ? xnu_sctlr : 0;
 	ctx->active_vbar = use_xnu_vbar ? 0xffffffe000000000ULL : ctx->owned_vbar;
 	dsb(sy);
-	rc = v116_high_enter(ctx, page_to_phys(v116_p.root) |
-			(use_ttbr0_asid1 ? (1ULL << 48) : 0ULL), v116_p.code_pa,
-			    v116_p.code_pa + PAGE_SIZE);
+	rc = v116_high_enter(ctx, page_to_phys(state->p.root) |
+			(use_ttbr0_asid1 ? (1ULL << 48) : 0ULL), state->p.code_pa,
+			    state->p.code_pa + PAGE_SIZE);
+	state->calls++;
 	v116_stats.last_phase = ctx->phase;
 	v116_stats.last_isr_pre = ctx->isr_pre;
 	v116_stats.last_isr_post = ctx->isr_post;
@@ -628,7 +725,7 @@ static int v116_attempt_once_locked(u32 mode, u32 iters, bool *is_kpp)
 		v116_stats.isr_nz++;
 	if (ctx->unexpected_vec != ~0ULL) {
 		if (!v116_stats.first_recorded) {
-			v116_stats.first_recorded = true;
+			v116_stats.first_cpu = cpu;
 			v116_stats.first_call = v116_stats.calls + 1;
 			v116_stats.first_phase = ctx->phase;
 			v116_stats.first_mode = ctx->op_mode;
@@ -654,10 +751,12 @@ static int v116_attempt_once_locked(u32 mode, u32 iters, bool *is_kpp)
 			v116_stats.first_ucntkctl = ctx->unexpected_cntkctl;
 			v116_stats.first_isr_pre = ctx->isr_pre;
 			v116_stats.first_isr_post = ctx->isr_post;
+			smp_store_release(&v116_stats.first_recorded, true);
 		}
 		if ((ctx->unexpected_esr & 0xffffff00ULL) == 0xbf575400ULL &&
 		    !v116_stats.wt_latched) {
 			v116_stats.wt_call = v116_stats.calls + 1;
+			v116_stats.wt_cpu = cpu;
 			v116_stats.wt_mode = ctx->op_mode;
 			v116_stats.wt_phase = ctx->phase;
 			v116_stats.wt_uvec = ctx->unexpected_vec;
@@ -669,7 +768,7 @@ static int v116_attempt_once_locked(u32 mode, u32 iters, bool *is_kpp)
 			v116_stats.wt_ux1 = ctx->unexpected_x1;
 			v116_stats.wt_ux2 = ctx->unexpected_x2;
 			v116_stats.wt_ux3 = ctx->unexpected_x3;
-			WRITE_ONCE(v116_stats.wt_latched, true);
+			smp_store_release(&v116_stats.wt_latched, true);
 		}
 		v116_stats.uvec = ctx->unexpected_vec;
 		v116_stats.uesr = ctx->unexpected_esr;
@@ -696,12 +795,16 @@ static int v116_attempt_once_locked(u32 mode, u32 iters, bool *is_kpp)
 		((ctx->loop_done != ctx->loop_target) << 2) |
 		((ctx->op_mode != 0 && ctx->tock_count != ctx->loop_target) << 3) |
 		((ctx->observed_opcode != V116_OPCODE) << 4) |
-		(((ctx->identity_ttbr0 & V116_ADDR_MASK) != page_to_phys(v116_p.root)) << 5) |
+		(((ctx->identity_ttbr0 & V116_ADDR_MASK) != page_to_phys(state->p.root)) << 5) |
 		((ctx->tock_set_miss || ctx->tock_clr_miss) << 6);
 	if (v116_stats.last_fail_mask)
 		rc = -EIO;
 	else
 		rc = 0;
+	if (rc)
+		state->fail++;
+	else
+		state->ok++;
 	*is_kpp = rc && ctx->unexpected_vec == 4 &&
 		ctx->unexpected_esr == 0x02000000ULL &&
 		ctx->unexpected_elr == 0xffffffe000000180ULL;
@@ -717,27 +820,27 @@ static int v116_attempt_once(bool *is_kpp)
 	unsigned long flags;
 	unsigned drain;
 	bool masked = false;
-	u32 saved[32];
+	unsigned int cpu;
 	int rc;
 
 	*is_kpp = false;
 	flags = v116_lock_daif();
-	if (v116_slice_active) {
+	cpu = smp_processor_id();
+	if (cpu >= V116_MAX_CPUS || v116_cpus[cpu].slice_active) {
 		rc = -EBUSY;
 		goto unlock;
 	}
 	for (drain = 0; drain < 32; ++drain) {
-		v116_hw_mask_save(saved);
-		if (!(read_sysreg(isr_el1) & BIT(7))) {
+		if (v116_aic_acquire_locked()) {
 			masked = true;
 			break;
 		}
-		v116_hw_mask_restore(saved);
 		v116_unlock_daif(flags);
 		cpu_relax();
 		flags = v116_lock_daif();
 		v116_stats.drain_retries++;
-		if (v116_slice_active) {
+		cpu = smp_processor_id();
+		if (cpu >= V116_MAX_CPUS || v116_cpus[cpu].slice_active) {
 			rc = -EBUSY;
 			goto unlock;
 		}
@@ -747,7 +850,7 @@ static int v116_attempt_once(bool *is_kpp)
 		goto unlock;
 	}
 	rc = v116_attempt_once_locked(min(op_mode, 2U), window_iters, is_kpp);
-	v116_hw_mask_restore(saved);
+	v116_aic_release_locked();
 unlock:
 	v116_unlock_daif(flags);
 	return rc;
@@ -770,7 +873,7 @@ static int v116_do_rearm(void)
 	for (attempt = 0; attempt <= retries; ++attempt) {
 		rc = v116_attempt_once(&is_kpp);
 		flags = v116_lock_daif();
-		if (rc == -EBUSY && v116_slice_active) {
+		if (rc == -EBUSY && v116_cpus[smp_processor_id()].slice_active) {
 			v116_unlock_daif(flags);
 			return -EBUSY;
 		}
@@ -843,56 +946,60 @@ static int v116_slice_begin_set(const char *val, const struct kernel_param *kp)
 	unsigned drain;
 	bool masked = false;
 	bool is_kpp;
+	unsigned int cpu;
+	struct v116_cpu_state *state;
 	int rc;
 
 	(void)kp;
 	if (val[0] != '1' || (val[1] != '\0' && val[1] != '\n'))
 		return -EINVAL;
-	if (smp_processor_id() != 0)
-		return -EINVAL;
 	flags = v116_lock_daif();
-	if (v116_slice_active) {
+	cpu = smp_processor_id();
+	if (cpu >= V116_MAX_CPUS) { rc = -EINVAL; goto unlock; }
+	state = &v116_cpus[cpu];
+	if (state->slice_active) {
 		rc = -EBUSY;
 		goto unlock;
 	}
-	if (!v116_ctx || !v116_aic || !v116_wd) {
+	if (!state->p.ctx || !v116_aic || !v116_wd) {
 		rc = -ENODEV;
 		goto unlock;
 	}
 	for (drain = 0; drain < 32; ++drain) {
-		v116_hw_mask_save(v116_slice_saved);
-		if (!(read_sysreg(isr_el1) & BIT(7))) {
+		if (v116_aic_acquire_locked()) {
 			masked = true;
 			break;
 		}
-		v116_hw_mask_restore(v116_slice_saved);
 		v116_unlock_daif(flags);
 		cpu_relax();
 		flags = v116_lock_daif();
 		v116_stats.drain_retries++;
-		if (v116_slice_active) {
+		cpu = smp_processor_id();
+		if (cpu >= V116_MAX_CPUS || v116_cpus[cpu].slice_active) {
 			rc = -EBUSY;
 			goto unlock;
 		}
+		state = &v116_cpus[cpu];
 	}
 	if (!masked) {
 		rc = -EBUSY;
 		goto unlock;
 	}
 	rc = v116_attempt_once_locked(0, 1, &is_kpp);
-	if (!rc && ((v116_ctx->isr_pre | v116_ctx->isr_post) & BIT(7))) {
+	if (!rc && ((state->p.ctx->isr_pre | state->p.ctx->isr_post) & BIT(7))) {
 		int tock_rc = v116_force_tock_locked();
 		rc = tock_rc ? tock_rc : -EAGAIN;
 	}
 	v116_stats.calls++;
 	if (!rc) {
-		v116_slice_active = true;
+		state->slice_active = true;
+		state->slice_start_ticks = __arch_counter_get_cntvct();
+		state->slices_begun++;
 		v116_stats.ok++;
 		v116_stats.slices_begun++;
 	} else {
 		v116_stats.fail++;
 		v116_stats.other_fail++;
-		v116_hw_mask_restore(v116_slice_saved);
 	}
 unlock:
 	v116_unlock_daif(flags);
@@ -906,8 +1013,12 @@ static int v116_slice_end_locked(unsigned int reason)
 	bool is_kpp;
 	int rc;
 	unsigned int attempt;
+	unsigned int cpu = smp_processor_id();
+	struct v116_cpu_state *state;
 
-	if (!v116_slice_active)
+	if (cpu >= V116_MAX_CPUS) return -EINVAL;
+	state = &v116_cpus[cpu];
+	if (!state->slice_active)
 		return -EINVAL;
 	for (attempt = 0; attempt < 4; ++attempt) {
 		rc = v116_attempt_once_locked(1, 1, &is_kpp);
@@ -922,12 +1033,13 @@ static int v116_slice_end_locked(unsigned int reason)
 		(void)readl(v116_aic + 0x2000);
 		cpu_relax();
 	}
-	v116_hw_mask_restore(v116_slice_saved);
-	WRITE_ONCE(v116_last_slice_end_ticks, __arch_counter_get_cntvct());
-	WRITE_ONCE(v116_slice_active, false);
+	v116_aic_release_locked();
+	WRITE_ONCE(state->last_slice_end_ticks, __arch_counter_get_cntvct());
+	WRITE_ONCE(state->slice_active, false);
 	if (!rc) {
 		v116_stats.ok++;
 		v116_stats.slices_ended++;
+		state->slices_ended++;
 		if (attempt > 0)
 			v116_stats.kpp_recovered++;
 	} else {
@@ -957,11 +1069,14 @@ static void v116_slice_exit_cb(unsigned int reason)
 {
 	unsigned long daif;
 	int rc = 0;
+	unsigned int cpu;
 
-	if (!READ_ONCE(v116_slice_active) || raw_smp_processor_id() != 0)
+	cpu = raw_smp_processor_id();
+	if (cpu >= V116_MAX_CPUS || !READ_ONCE(v116_cpus[cpu].slice_active))
 		return;
 	daif = v116_lock_daif();
-	if (v116_slice_active)
+	cpu = smp_processor_id();
+	if (cpu < V116_MAX_CPUS && v116_cpus[cpu].slice_active)
 		rc = v116_slice_end_locked(reason);
 	v116_unlock_daif(daif);
 	if (!in_hardirq())
@@ -977,16 +1092,19 @@ static void v116_fiq_slice_cb(void)
 	u64 now, budget;
 	unsigned long daif;
 	int rc = 0;
+	unsigned int cpu;
 
-	if (!READ_ONCE(v116_slice_active) || raw_smp_processor_id() != 0)
+	cpu = raw_smp_processor_id();
+	if (cpu >= V116_MAX_CPUS || !READ_ONCE(v116_cpus[cpu].slice_active))
 		return;
 	now = __arch_counter_get_cntvct();
 	budget = (u64)READ_ONCE(slice_budget_us) * 24ULL;
 	if (budget && !need_resched() &&
-	    now - READ_ONCE(v116_slice_start_ticks) < budget)
+	    now - READ_ONCE(v116_cpus[cpu].slice_start_ticks) < budget)
 		return;
 	daif = v116_lock_daif();
-	if (v116_slice_active)
+	cpu = smp_processor_id();
+	if (cpu < V116_MAX_CPUS && v116_cpus[cpu].slice_active)
 		rc = v116_slice_end_locked(5);
 	v116_unlock_daif(daif);
 	if (rc)
@@ -1000,15 +1118,17 @@ static int v116_fp_trap_cb(struct pt_regs *regs)
 	unsigned long daif;
 	bool is_kpp;
 	int rc;
+	unsigned int cpu;
+	struct v116_cpu_state *state;
 
-	if (!user_mode(regs) || raw_smp_processor_id() != 0)
+	if (!user_mode(regs) || raw_smp_processor_id() >= V116_MAX_CPUS)
 		return -EINVAL;
-	v116_stats.traps++;
-	if (READ_ONCE(v116_stats.wt_latched)) {
+	v116_inc_stat(&v116_stats.traps);
+	if (smp_load_acquire(&v116_stats.wt_latched)) {
 		v116_log_wt_latched();
 		return -EIO;
 	}
-	last_end = READ_ONCE(v116_last_slice_end_ticks);
+	last_end = READ_ONCE(v116_cpus[raw_smp_processor_id()].last_slice_end_ticks);
 	cooldown_ticks = (u64)READ_ONCE(slice_cooldown_us) * 24ULL;
 	if (cooldown_ticks && last_end) {
 		elapsed = __arch_counter_get_cntvct() - last_end;
@@ -1016,13 +1136,13 @@ static int v116_fp_trap_cb(struct pt_regs *regs)
 			u64 rem_us = DIV_ROUND_UP_ULL(cooldown_ticks - elapsed, 24);
 
 			rem_us = clamp_val(rem_us, 1, 5000);
-			v116_stats.cooldown_sleeps++;
+			v116_inc_stat(&v116_stats.cooldown_sleeps);
 			usleep_range((unsigned long)rem_us, (unsigned long)rem_us + 200);
 		}
 	}
 	cond_resched();
 	if (signal_pending(current)) {
-		v116_stats.sig_bails++;
+		v116_inc_stat(&v116_stats.sig_bails);
 		return 0;
 	}
 	for (retry = 0; retry < 4; ++retry) {
@@ -1030,35 +1150,36 @@ static int v116_fp_trap_cb(struct pt_regs *regs)
 		is_kpp = false;
 		for (drain = 0; drain < 64; ++drain) {
 			daif = v116_lock_daif();
-			if (smp_processor_id() != 0) {
+			cpu = smp_processor_id();
+			if (cpu >= V116_MAX_CPUS) {
 				v116_unlock_daif(daif);
 				return -EINVAL;
 			}
-			if (v116_slice_active)
+			state = &v116_cpus[cpu];
+			if (state->slice_active)
 				(void)v116_slice_end_locked(0);
-			v116_hw_mask_save(v116_slice_saved);
-			if (read_sysreg(isr_el1) & BIT(7)) {
-				v116_hw_mask_restore(v116_slice_saved);
+			if (!v116_aic_acquire_locked()) {
 				v116_stats.drain_retries++;
 				v116_unlock_daif(daif);
 				cond_resched();
 				continue;
 			}
 			rc = v116_attempt_once_locked(0, 1, &is_kpp);
-			if (!rc && ((v116_ctx->isr_pre | v116_ctx->isr_post) & BIT(7))) {
+			if (!rc && ((state->p.ctx->isr_pre | state->p.ctx->isr_post) & BIT(7))) {
 				int tock_rc = v116_force_tock_locked();
 				rc = tock_rc ? tock_rc : -EAGAIN;
 			}
 			v116_stats.calls++;
 			if (!rc) {
-				WRITE_ONCE(v116_slice_start_ticks, __arch_counter_get_cntvct());
-				WRITE_ONCE(v116_slice_active, true);
+				WRITE_ONCE(state->slice_start_ticks, __arch_counter_get_cntvct());
+				WRITE_ONCE(state->slice_active, true);
 				v116_stats.ok++;
 				v116_stats.slices_begun++;
+				state->slices_begun++;
 				v116_unlock_daif(daif);
 				return 0;
 			}
-			v116_hw_mask_restore(v116_slice_saved);
+			v116_aic_release_locked();
 			if (is_kpp)
 				v116_stats.kpp_hits++;
 			else if (rc != -EAGAIN) {
@@ -1067,7 +1188,7 @@ static int v116_fp_trap_cb(struct pt_regs *regs)
 			}
 			v116_unlock_daif(daif);
 			v116_log_first_vec_once();
-			if (READ_ONCE(v116_stats.wt_latched)) {
+			if (smp_load_acquire(&v116_stats.wt_latched)) {
 				v116_log_wt_first_once();
 				return -EIO;
 			}
@@ -1077,7 +1198,7 @@ static int v116_fp_trap_cb(struct pt_regs *regs)
 				cond_resched();
 				break;
 			}
-			v116_stats.eio_retries++;
+			v116_inc_stat(&v116_stats.eio_retries);
 			v116_log_fail("fp_trap_eio_retry", rc, is_kpp, drain);
 			if (retry < 3) {
 				usleep_range(500, 1000);
@@ -1093,7 +1214,7 @@ static int v116_fp_trap_cb(struct pt_regs *regs)
 			cond_resched();
 		}
 	}
-	v116_stats.trap_yields++;
+	v116_inc_stat(&v116_stats.trap_yields);
 	v116_log_fail("fp_trap_yield", rc, is_kpp, drain);
 	usleep_range(1000, 2000);
 	cond_resched();
@@ -1112,7 +1233,7 @@ static int v116_stats_get(char *buf, const struct kernel_param *kp)
 {
 	(void)kp;
 	return scnprintf(buf, PAGE_SIZE,
-		"calls=%llu ok=%llu fail=%llu fail_mask=%x kpp_hits=%llu kpp_rec=%llu kpp_exh=%llu other_fail=%llu first_kpp=%llu kpp_dt_us=%llu drain=%llu isr_nz=%llu phase=%llu uvec=%llu uesr=%llx ufar=%llx uelr=%llx uspsr=%llx ux0=%llx ux1=%llx ux2=%llx ux3=%llx utpidr=%llx usctlr=%llx utcr=%llx uttbr0=%llx uttbr1=%llx uvbar=%llx umair=%llx umdscr=%llx uhid3=%llx ucntkctl=%llx xflags=%llx sctlr=%u vbar=%u asid1=%u loop_done=%llu isr_pre=%llx isr_post=%llx op_mode=%u tocks=%llu tock_mid=%llx tock_after=%llx tock_sm=%llu tock_cm=%llu tock_method=%u tock_evt=%llx slice_active=%u slices_begun=%llu slices_ended=%llu transparent=%u traps=%llu fiq_exits=%llu svc_exits=%llu fault_exits=%llu switch_exits=%llu cooldown_sleeps=%llu sig_bails=%llu slice_budget_us=%u slice_cooldown_us=%u end_ret=%llu trap_yields=%llu eio_ret=%llu wt_latched=%u first_call=%llu first_mode=%u first_uvec=%llu first_uesr=%llx first_ufar=%llx first_uelr=%llx untock_resc=%llu ltpidr=%llx first_tpidr=%llx wt_call=%llu wt_uvec=%llu wt_uesr=%llx wt_ufar=%llx wt_uelr=%llx\n",
+		"calls=%llu ok=%llu fail=%llu fail_mask=%x kpp_hits=%llu kpp_rec=%llu kpp_exh=%llu other_fail=%llu first_kpp=%llu kpp_dt_us=%llu drain=%llu isr_nz=%llu phase=%llu uvec=%llu uesr=%llx ufar=%llx uelr=%llx uspsr=%llx ux0=%llx ux1=%llx ux2=%llx ux3=%llx utpidr=%llx usctlr=%llx utcr=%llx uttbr0=%llx uttbr1=%llx uvbar=%llx umair=%llx umdscr=%llx uhid3=%llx ucntkctl=%llx xflags=%llx sctlr=%u vbar=%u asid1=%u loop_done=%llu isr_pre=%llx isr_post=%llx op_mode=%u tocks=%llu tock_mid=%llx tock_after=%llx tock_sm=%llu tock_cm=%llu tock_method=%u tock_evt=%llx slice_active=%u slices_begun=%llu slices_ended=%llu transparent=%u traps=%llu fiq_exits=%llu svc_exits=%llu fault_exits=%llu switch_exits=%llu cooldown_sleeps=%llu sig_bails=%llu slice_budget_us=%u slice_cooldown_us=%u end_ret=%llu trap_yields=%llu eio_ret=%llu wt_latched=%u first_call=%llu first_mode=%u first_uvec=%llu first_uesr=%llx first_ufar=%llx first_uelr=%llx untock_resc=%llu ltpidr=%llx first_tpidr=%llx wt_call=%llu wt_uvec=%llu wt_uesr=%llx wt_ufar=%llx wt_uelr=%llx c0_calls=%llu c0_ok=%llu c0_fail=%llu c1_calls=%llu c1_ok=%llu c1_fail=%llu aic_ref=%u\n",
 		v116_stats.calls, v116_stats.ok, v116_stats.fail, v116_stats.last_fail_mask,
 		v116_stats.kpp_hits, v116_stats.kpp_recovered,
 		v116_stats.kpp_exhausted, v116_stats.other_fail,
@@ -1130,7 +1251,7 @@ static int v116_stats_get(char *buf, const struct kernel_param *kp)
 		v116_stats.last_op_mode, v116_stats.tocks, v116_stats.tock_mid,
 		v116_stats.tock_after, v116_stats.tock_sm, v116_stats.tock_cm,
 		clamp(tock_method, 1U, 3U), v116_stats.tock_evt,
-		v116_slice_active ? 1U : 0U, v116_stats.slices_begun,
+		(v116_cpus[0].slice_active || v116_cpus[1].slice_active) ? 1U : 0U, v116_stats.slices_begun,
 		v116_stats.slices_ended, transparent ? 1U : 0U,
 		v116_stats.traps, v116_stats.fiq_exits,
 		v116_stats.svc_exits, v116_stats.fault_exits,
@@ -1144,23 +1265,35 @@ static int v116_stats_get(char *buf, const struct kernel_param *kp)
 		v116_stats.untocked_rescues,
 		v116_stats.first_linux_tpidr, v116_stats.first_utpidr,
 		v116_stats.wt_call, v116_stats.wt_uvec, v116_stats.wt_uesr,
-		v116_stats.wt_ufar, v116_stats.wt_uelr);
+		v116_stats.wt_ufar, v116_stats.wt_uelr,
+		v116_cpus[0].calls, v116_cpus[0].ok, v116_cpus[0].fail,
+		v116_cpus[1].calls, v116_cpus[1].ok, v116_cpus[1].fail,
+		v116_aic_mask_refcount);
+}
+
+static void v116_end_slice_on_this_cpu(void *unused)
+{
+	unsigned long daif;
+	unsigned int cpu;
+
+	(void)unused;
+	daif = v116_lock_daif();
+	cpu = smp_processor_id();
+	if (cpu < V116_MAX_CPUS && v116_cpus[cpu].slice_active)
+		(void)v116_slice_end_locked(0);
+	v116_unlock_daif(daif);
 }
 
 static void v116_unregister_hooks(void)
 {
-	unsigned long daif;
 
 	WRITE_ONCE(j72_fp_trap_hook, NULL);
 	WRITE_ONCE(j72_fiq_slice_hook, NULL);
 	WRITE_ONCE(j72_slice_exit_hook, NULL);
 	WRITE_ONCE(transparent, false);
-	daif = v116_lock_daif();
-	if (v116_slice_active)
-		(void)v116_slice_end_locked(0);
-	v116_unlock_daif(daif);
 	synchronize_rcu();
 	synchronize_srcu(&j72_fp_hook_srcu);
+	on_each_cpu(v116_end_slice_on_this_cpu, NULL, 1);
 }
 
 static int v116_transparent_set(const char *val, const struct kernel_param *kp)
@@ -1172,7 +1305,7 @@ static int v116_transparent_set(const char *val, const struct kernel_param *kp)
 	}
 	if (val[0] != '1' || (val[1] != '\0' && val[1] != '\n'))
 		return -EINVAL;
-	if (!v116_ctx || !v116_aic || !v116_wd ||
+	if (!v116_cpus[0].p.ctx || !v116_cpus[1].p.ctx || !v116_aic || !v116_wd ||
 	    clamp(tock_method, 1U, 3U) != 3)
 		return -EINVAL;
 	WRITE_ONCE(j72_slice_exit_hook, v116_slice_exit_cb);
@@ -1205,6 +1338,10 @@ static int v116_aic_probe_get(char *buf, const struct kernel_param *kp)
 	if (!v116_aic || !v116_nr_words)
 		return -ENODEV;
 	flags = v116_lock_daif();
+	if (v116_aic_mask_refcount) {
+		v116_unlock_daif(flags);
+		return -EBUSY;
+	}
 	info = readl(v116_aic + 0x0004);
 	nr_irq = info & 0xffff;
 	whoami = readl(v116_aic + 0x2000);
@@ -1308,8 +1445,10 @@ static int v116_sysregs_get(char *buf, const struct kernel_param *kp)
 {
 	u64 sctlr, actlr, tcr, ttbr0, ttbr1, mair, amair, vbar;
 	u64 mdscr, cntkctl, oslsr, contextidr, hid0, hid1, hid3, hid4, hid5, hid8;
-	u64 root_pa = v116_p.root ? page_to_phys(v116_p.root) : 0;
-	u64 code_pa = v116_p.code_pa;
+	unsigned int cpu = raw_smp_processor_id();
+	struct v116_pages *p = &v116_cpus[cpu < V116_MAX_CPUS ? cpu : 0].p;
+	u64 root_pa = p->root ? page_to_phys(p->root) : 0;
+	u64 code_pa = p->code_pa;
 	u64 fake_page_pa = code_pa ? code_pa + 3 * PAGE_SIZE : 0;
 	(void)kp;
 	V116_READ_REG(sctlr, sctlr_el1);
@@ -1430,48 +1569,16 @@ static int v116_scan_setup(u64 va_5a6000, phys_addr_t l3_pa)
 	return 0;
 }
 
-static int __init v116_runtime_init(void)
+static int v116_setup_cpu(unsigned int cpu)
 {
-	struct v116_pages *p = &v116_p;
+	struct v116_pages *p = &v116_cpus[cpu].p;
 	struct v116_context *ctx;
-	phys_addr_t code, data, vector, fake_page, l3_pa, ab_pa;
-	u64 va_5a6000;
+	phys_addr_t code, data, vector, fake_page;
 	u64 flags;
-	unsigned i;
+	unsigned int i;
 	int rc = -ENOMEM;
 	void *payload_va;
 
-	v116_check_context_layout();
-	if (xnu_sctlr && (xnu_sctlr != 0x34d4593dULL ||
-	    ((read_sysreg(sctlr_el1) ^ xnu_sctlr) & ~0x8020ULL)))
-		return -EINVAL;
-	if (!run || !v116_xnu_walk() ||
-	    (read_sysreg(mair_el1) & 0xff) != 0xff ||
-	    v116_low_blob_end - v116_low_blob != PAGE_SIZE ||
-	    v116_vector_blob_end - v116_vector_blob != PAGE_SIZE)
-		return -EINVAL;
-	va_5a6000 = (signed_va & ~(u64)(PAGE_SIZE - 1)) + PAGE_SIZE;
-	if (!v116_find_xnu_l3(va_5a6000, &l3_pa))
-		return -EINVAL;
-	v116_va_5a0000 = memremap(0x803ba0000ULL, 16 * PAGE_SIZE, MEMREMAP_WB);
-	if (!v116_va_5a0000)
-		goto out;
-	v116_va_l3_5a6000 = memremap(l3_pa, PAGE_SIZE, MEMREMAP_WB);
-	if (!v116_va_l3_5a6000)
-		goto out;
-	v116_l3_idx_5a6000 = (va_5a6000 >> 12) & 0x1ff;
-	v116_pte6_init = READ_ONCE(v116_va_l3_5a6000[v116_l3_idx_5a6000]);
-	if ((v116_pte6_init & 3) != V116_TABLE ||
-	    (v116_pte6_init & V116_ADDR_MASK) != 0x803ba6000ULL) {
-		rc = -EINVAL;
-		goto out;
-	}
-	for (i = 0; i < ARRAY_SIZE(v116_blk_init); ++i)
-		v116_blk_init[i] = v116_fnv_page(v116_va_5a0000 + i * PAGE_SIZE);
-	rc = v116_scan_setup(va_5a6000, l3_pa);
-	if (rc)
-		goto out;
-	rc = -ENOMEM;
 	p->root = alloc_page(GFP_KERNEL | __GFP_ZERO);
 	p->l2 = alloc_page(GFP_KERNEL | __GFP_ZERO);
 	p->l3 = alloc_page(GFP_KERNEL | __GFP_ZERO);
@@ -1506,6 +1613,7 @@ static int __init v116_runtime_init(void)
 	vector = data + PAGE_SIZE;
 	fake_page = vector + PAGE_SIZE;
 	p->code_pa = code;
+	p->fake_page_pa = fake_page;
 	if (code < V116_RAM_LO || fake_page + PAGE_SIZE > V116_RAM_HI ||
 	    code & (PAGE_SIZE - 1) || v116_index(code, 39, false) != 0 ||
 	    v116_index(code, 30, true) == 0 ||
@@ -1573,6 +1681,7 @@ static int __init v116_runtime_init(void)
 	flush_icache_range((unsigned long)payload_va + 2 * PAGE_SIZE,
 			   (unsigned long)payload_va + 3 * PAGE_SIZE);
 	ctx = payload_va + PAGE_SIZE;
+	p->ctx = ctx;
 	ctx->xnu_mair = xnu_mair;
 	ctx->xnu_tcr = xnu_tcr;
 	ctx->xnu_ttbr1 = xnu_ttbr1;
@@ -1587,6 +1696,59 @@ static int __init v116_runtime_init(void)
 	WRITE_ONCE(*(u64 *)(payload_va + 3 * PAGE_SIZE + 0xc00 + 0xe0), fake_page + 0xd00);
 	for (i = 0; i < 8; ++i)
 		WRITE_ONCE(*(u64 *)(payload_va + 3 * PAGE_SIZE + 0xd00 + i * 8), vector + i * 0x80);
+	return 0;
+out:
+	return rc;
+}
+
+static int __init v116_runtime_init(void)
+{
+	phys_addr_t l3_pa;
+	u64 va_5a6000;
+	unsigned i;
+	int rc = -ENOMEM;
+
+	v116_check_context_layout();
+	if (xnu_sctlr && (xnu_sctlr != 0x34d4593dULL ||
+	    ((read_sysreg(sctlr_el1) ^ xnu_sctlr) & ~0x8020ULL)))
+		return -EINVAL;
+	if (!run || !v116_xnu_walk() ||
+	    (read_sysreg(mair_el1) & 0xff) != 0xff ||
+	    v116_low_blob_end - v116_low_blob != PAGE_SIZE ||
+	    v116_vector_blob_end - v116_vector_blob != PAGE_SIZE)
+		return -EINVAL;
+	v116_cpus = kcalloc(V116_MAX_CPUS, sizeof(*v116_cpus), GFP_KERNEL);
+	if (!v116_cpus)
+		return -ENOMEM;
+	va_5a6000 = (signed_va & ~(u64)(PAGE_SIZE - 1)) + PAGE_SIZE;
+	if (!v116_find_xnu_l3(va_5a6000, &l3_pa)) {
+		rc = -EINVAL;
+		goto out;
+	}
+	v116_va_5a0000 = memremap(0x803ba0000ULL, 16 * PAGE_SIZE, MEMREMAP_WB);
+	if (!v116_va_5a0000)
+		goto out;
+	v116_va_l3_5a6000 = memremap(l3_pa, PAGE_SIZE, MEMREMAP_WB);
+	if (!v116_va_l3_5a6000)
+		goto out;
+	v116_l3_idx_5a6000 = (va_5a6000 >> 12) & 0x1ff;
+	v116_pte6_init = READ_ONCE(v116_va_l3_5a6000[v116_l3_idx_5a6000]);
+	if ((v116_pte6_init & 3) != V116_TABLE ||
+	    (v116_pte6_init & V116_ADDR_MASK) != 0x803ba6000ULL) {
+		rc = -EINVAL;
+		goto out;
+	}
+	for (i = 0; i < ARRAY_SIZE(v116_blk_init); ++i)
+		v116_blk_init[i] = v116_fnv_page(v116_va_5a0000 + i * PAGE_SIZE);
+	rc = v116_scan_setup(va_5a6000, l3_pa);
+	if (rc)
+		goto out;
+	rc = -ENOMEM;
+	for (i = 0; i < V116_MAX_CPUS; ++i) {
+		rc = v116_setup_cpu(i);
+		if (rc)
+			goto out;
+	}
 	v116_wd = ioremap(V116_WD1_PA, PAGE_SIZE);
 	if (!v116_wd) {
 		rc = -ENOMEM;
@@ -1602,20 +1764,23 @@ static int __init v116_runtime_init(void)
         preempt_disable();
         nr_irq = readl(v116_aic + 0x0004) & 0xffff;
         whoami = readl(v116_aic + 0x2000);
+        v116_nr_irq = nr_irq;
         v116_nr_words = DIV_ROUND_UP(nr_irq, 32);
-        if (nr_irq < 32 || v116_nr_words < 1 || v116_nr_words > 32 ||
-            whoami != 0 || whoami != smp_processor_id()) {
+        if (nr_irq < 32 || nr_irq > 1024 || v116_nr_words < 1 || v116_nr_words > 32 ||
+            whoami != smp_processor_id() || whoami >= V116_MAX_CPUS) {
             preempt_enable();
             rc = -ENODEV;
             goto out;
         }
         preempt_enable();
     }
-    v116_ctx = ctx;
 	dsb(sy);
-	ab_pa = page_to_phys(p->ab_page);
-	pr_info("v116-runtime: armed code_pa=%pa ab_pa=%pa f5=%llx f6=%llx pte6=%llx\n",
-		&code, &ab_pa, v116_blk_init[5], v116_blk_init[6], v116_pte6_init);
+	for (i = 0; i < V116_MAX_CPUS; ++i) {
+		phys_addr_t code = v116_cpus[i].p.code_pa;
+		phys_addr_t ab_pa = page_to_phys(v116_cpus[i].p.ab_page);
+		pr_info("v116-runtime: cpu=%u armed code_pa=%pa ab_pa=%pa f5=%llx f6=%llx pte6=%llx\n",
+			i, &code, &ab_pa, v116_blk_init[5], v116_blk_init[6], v116_pte6_init);
+	}
 	return 0;
 out:
 	v116_scan_release();
@@ -1635,7 +1800,10 @@ out:
 		iounmap(v116_wd);
 		v116_wd = NULL;
 	}
-	v116_free(p);
+	for (i = 0; i < V116_MAX_CPUS; ++i)
+		v116_free(&v116_cpus[i].p);
+	kfree(v116_cpus);
+	v116_cpus = NULL;
 	return rc;
 }
 
@@ -1661,7 +1829,10 @@ static void __exit v116_runtime_exit(void)
 		iounmap(v116_wd);
 		v116_wd = NULL;
 	}
-	v116_free(&v116_p);
+	for (unsigned int cpu = 0; cpu < V116_MAX_CPUS; ++cpu)
+		v116_free(&v116_cpus[cpu].p);
+	kfree(v116_cpus);
+	v116_cpus = NULL;
 }
 module_init(v116_runtime_init);
 module_exit(v116_runtime_exit);

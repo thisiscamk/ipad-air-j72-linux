@@ -1,35 +1,51 @@
 # Omarchy-A on iPad Air 1 Cellular (J72)
 
 Experimental Orchard/Omarchy-A support for **iPad4,2 / J72AP / Apple A7**.
-Current as of **22 December 2026**. The installed desktop runs from internal
+Current as of **23 December 2026**. The installed desktop runs from internal
 storage; retained iOS 12.5.7 remains bootable as a charging fallback.
 
 ## December computer-free warm boot
 
-The on-device **Boot Omarchy** app, Amethyst `tfp0` and local worker now hand
-off directly from retained iOS to the existing 4 KiB Orchard Linux
-`7.3.0-rc1-orchard-apple-4k` kernel, without a computer or kernel/DTB rebuild.
-A transparent signed-XNU `CPACR` module lets unmodified userspace FP/NEON
-instructions run. The recurring Watchtower integrity fault was traced to our
-unrestored sleep-hook patch at `0x803bab014`; restoring the three original
-words and verifying the full 4 KiB page SHA-256 removed it in the V157 run.
+The on-device **Boot Omarchy** app, Amethyst `tfp0` and local worker hand
+off directly from retained iOS to the 4 KiB Orchard Linux
+`7.3.0-rc1-orchard-apple-4k` kernel (with the 6-file Watchtower FP hook patch
+and source-level warm-boot `drivers/block/asp.c` `0x81`+`0x1b` init). A
+transparent signed-XNU `CPACR` module lets unmodified userspace FP/NEON
+instructions run. Restoring our sleep-hook patch at `0x803bab014` eliminated
+the `0xbf575401` Watchtower integrity fault, and V162's 8 KiB `no-map` reserved
+dummy L3 page (`j72-ttbr1-dummy@83d1f0000`) hardened `do_ttbr1_prune_dyn`
+against the intermittent `0xbf575406` (`WT_REASON_PT_INVALID`) race.
 
-V157 completed a 300-second observation with `2,974,408 / 2,974,408` signed
-calls, `fail=0`, `kpp_hits=0` and `wt_latched=0`. The captured frame shows
-the Quickshell lock screen; the owner subsequently unlocked and used the live
-desktop. V159 (`0.5.201`) launched unattended with zero host serial commands,
-mounted the installed ext4 root read-write and passed an `fsync`/readback
-probe (`mountrw_rc=0`, `rw_probe_rc=0`). It reached installed-root systemd and
-live USB networking/SSH; the owner later observed a bright Omarchy-A desktop.
+**V162 (`0.5.204`) is live-verified and repeatable:** tapping **Boot Omarchy**
+after Amethyst boots unattended straight into the installed Omarchy-A Wayland
+desktop (`greetd` + `labwc` + `quickshell`) with `/` mounted `rw,relatime` on
+`/dev/asp0n1p3` (`mountrw_rc=0`, `rw_probe_rc=0`), **auto-enabled PowerVR A7
+GPU** (`exp_hw_support=1` -> `/dev/dri/card2` & `/dev/dri/renderD128`; Vulkan
+`vkCmdFillBuffer 1024/1024` verified in V161), **auto-enabled Speaker Audio**
+(`apple_sio` + `snd_soc_apple_s8000_mca` + `snd_soc_cs42l81` -> `card 0: iPad
+Air Speakers`; 48 kHz stereo ALSA playback verified in V161), A7 L3 memory
+cache (`apple-mcc-s5l8960x`), touch, Wi-Fi, Bluetooth, USB NCM (`172.16.42.1`),
+and `1,965,460` signed FP/NEON calls with `fail=0` and `wt_latched=0`.
 
-The V159 source removes the one-shot worker build flag, resets the attempt
-journal with `O_TRUNC`, and raises the iBEC scatter quarantine cap from 32 to
-128. Those changes are C-unit-tested, but a second consecutive live launch
-without reinstalling has **not** yet been exercised. Sustained wall-charger
-charging in warm-boot Omarchy-A is also **not** qualified. Retained iOS remains
-the charging fallback. Audio MCA, Rogue GPU, VXD and SIO are blacklisted in
-warm boot; sleep/suspend targets stay masked. This does not alter their
-separate computer-assisted qualification.
+**V163c (`0.5.207`, Dual-Core CPU1 SMP + cable-less power policy) is LIVE
+VERIFIED:** restores `m1n1`'s 4-byte `smp_start_secondaries()` call (`0x28da0`:
+`nop` -> `bl 0x2f91c`), routes CPU1 via the wake bridge, removes the pre-boot
+external-power cable gate (retaining battery-installed, >=50% charge and
+temperature checks), and replaces global `AIC_MASK_SET/CLR` snapshotting with
+per-CPU `AIC_TARGET_CPU` steering in `v116_runtime_main.c` (eliminating the
+SMP race that caused `apple_asp_io_stuck` in V163b). Live on the iPad:
+`SMP: Total of 2 processors activated` (`2x Cyclone`, `cpu/online: 0-1`),
+`apple_cyclone_pmu` enabled (8 counters), PowerVR A7 GPU (`/dev/dri/card2`,
+`renderD128`), `iPad Air Speakers`, RW root, live USB SSH (`172.16.42.1`),
+Wayland desktop (`graphical.target=active`), and a simultaneous 2-core FP/NEON
+stress test (`taskset -c 0` + `taskset -c 1`) passing with **`3,091,722 /
+3,091,722`** signed calls (`c0_ok=1,451,048`, `c1_ok=1,640,674`, `fail=0`,
+`wt_latched=0`, `aic_ref=0`).
+
+Sustained wall-charger charging in warm-boot Omarchy-A is still **not**
+qualified, so retained iOS remains the required charging fallback. `apple-vxd`
+remains blacklisted pending firmware provisioning, and sleep/suspend targets
+stay masked.
 
 Read the [architecture, Watchtower repair and evidence boundaries](COMPUTER-FREE-BOOT.md)
 and [text-only source map](code/computer-free-boot/README.md). See the

@@ -1,37 +1,54 @@
 # Computer-free iOS-to-Omarchy warm boot on A7
 
-Updated 22 December 2026. This is a source and evidence record for the owner's
+Updated 23 December 2026. This is a source and evidence record for the owner's
 iPad Air 1 Cellular (iPad4,2 / J72AP / A7 S5L8960X), with retained iOS 12.5.7
 and an installed Omarchy-A root. It is an experimental, device-specific warm
 boot. Public source is under [code/computer-free-boot](code/computer-free-boot/README.md).
 
 ## Proven result and evidence boundary
 
-The **Boot Omarchy** iOS app and local privileged worker have handed off from
-retained iOS to the existing 4 KiB Orchard Linux
-`7.3.0-rc1-orchard-apple-4k` kernel with no kernel or DTB rebuild. V157 ran
-for a 300-second post-handoff observation window, displayed the Omarchy-A
-Quickshell lock screen and reported `2,974,408 / 2,974,408` successful
-signed calls, `fail=0`, `kpp_hits=0`, and `wt_latched=0`. The owner
-subsequently unlocked and used the live desktop. The preserved automated
-camera frames end at the lock screen; the unlock is a separate owner
-observation.
+The **Boot Omarchy** iOS app and local privileged worker hand off from
+retained iOS to the 4 KiB Orchard Linux `7.3.0-rc1-orchard-apple-4k` kernel
+(Dec 22 upstream build with the 6-file Watchtower FP hook patch and
+source-level warm-boot `drivers/block/asp.c` `0x81`+`0x1b` init).
 
-V159 (`0.5.201`) launched once with **zero host serial commands**. Its
-automatic status reported `restore_rc=0`, `mountrw_rc=0`, and
-`rw_probe_rc=0`: the installed `/dev/asp0n1p3` ext4 root was mounted
-read-write and passed a write, `fsync`, and readback probe. The observer
-captured installed-root systemd login, persistent Linux USB, and reachable
-`usb0` SSH at `172.16.42.1:22`. The owner later observed a bright live
-Omarchy-A desktop. The automated +290-second frame itself shows the splash,
-and its serial capture has no intact final graphical, battery, charging, or
-signed-call status line. Those V159 states cannot be inferred from that capture
-alone.
+- **V161 (`0.5.203`) & V162 (`0.5.204`) — live verified & repeatable:**
+  Consecutive unattended launches without reinstalling booted directly into
+  the installed Omarchy-A Wayland desktop (`greetd`, `labwc`, `quickshell`,
+  `graphical.target=active`, `omarchy-powerd=active`, `NetworkManager=active`).
+  V162 completed a 300-second passive window (`J72_BOOT_CHECK mount=rw
+  calls=1965460 fail=0 light=1/500000 batt=100/Discharging powerd=active
+  graph=active`) with `/` mounted `ext4 rw,relatime` on `/dev/asp0n1p3`,
+  **auto-enabled PowerVR A7 GPU** (`exp_hw_support=1` -> `/dev/dri/card2` &
+  `/dev/dri/renderD128`; Vulkan `vkCmdFillBuffer 1024/1024` verified in V161),
+  **auto-enabled Speaker Audio** (`apple_sio`, `apple_sio_dma`,
+  `snd_soc_apple_s8000_mca`, `snd_soc_cs42l81` -> `card 0: iPad Air Speakers`;
+  48 kHz stereo ALSA DMA playback verified in V161), hardened dummy-L3 TTBR1
+  pruning (`j72-ttbr1-dummy@83d1f0000`, `l3_outside=0`, `inv_desc=0`), A7 L3
+  memory cache (`apple-mcc-s5l8960x`), touch, Wi-Fi, Bluetooth, and live USB
+  SSH at `172.16.42.1`.
+- **V163c (`0.5.207`) — Dual-Core CPU1 SMP + cable-less power policy — LIVE
+  VERIFIED:** Restores `m1n1`'s 4-byte `smp_start_secondaries()` call
+  (`0x28da0`: `nop` -> `bl 0x2f91c`), routes CPU1 (`Aff0 == 1`) through the
+  wake bridge to `image_pa + 0x8fc`, updates `boot_identity_v43.c` to the V163
+  loader digest (`7ecca3c8...`), removes the `external_connected == 1`
+  pre-boot gate in `power_policy_v163b.c` (keeping battery-installed, >=50%
+  charge, and temperature safety checks), and upgrades `v116_runtime_main.c`
+  to per-CPU contexts with per-CPU `AIC_TARGET_CPU` (`0x3000 + irq * 4`)
+  steering. Switching from global `AIC_MASK_SET/CLR` snapshotting to per-CPU
+  `AIC_TARGET_CPU` eliminated the SMP race with AIC auto-mask/EOI that caused
+  `apple_asp_io_stuck` in V163b. Live verification over USB SSH (`172.16.42.1`)
+  confirmed `SMP: Total of 2 processors activated` (`2x Cyclone`,
+  `cpu/online: 0-1`), `apple_cyclone_pmu` (8 counters), RW ext4 root,
+  PowerVR GPU (`/dev/dri/card2`, `renderD128`), Speaker Audio (`card 0`),
+  `graphical.target=active`, `omarchy-powerd=active`, `NetworkManager=active`,
+  and a simultaneous 2-core FP/NEON stress test (`taskset -c 0` + `taskset -c 1`)
+  returning matching results on both cores with **`3,091,722 / 3,091,722`**
+  signed calls (`c0_ok=1,451,048`, `c1_ok=1,640,674`, `fail=0`,
+  `wt_latched=0`, `kpp_hits=0`, `aic_ref=0`).
 
-V159 is a **standalone, repeat-capable build**, but hardware has not yet
-completed a second consecutive launch without reinstalling. Sustained
-wall-charger charging in warm-boot Omarchy-A remains unqualified. Retained
-iOS remains the required charging and recovery fallback.
+Sustained wall-charger charging in warm-boot Omarchy-A remains unqualified,
+so retained iOS remains the required charging and recovery fallback.
 
 ## Handoff architecture
 
@@ -108,26 +125,29 @@ Watchtower latch. The module source has generated binary-template build
 dependencies; those are built locally from published assembly and are never
 committed here.
 
-## No-FP unattended /init and installed root
+## No-FP unattended /init, hardened TTBR1 pruning, and installed root
 
-V159's freestanding `/init` is built with `-mgeneral-regs-only` and
-audited for no accidental FP/NEON opcodes before its explicit test
-instruction. It does not wait for a host serial command. After USB gadget
-and watchdog handoff, it brings up the display, discovers the live slide,
-audits/prunes retained XNU mapping, restores and hashes the sleep-hook page,
-loads/configures the signed runtime, sets up ANS/ASP storage, and mounts
-`/dev/asp0n1p3` directly read-write. The RW probe verifies write, `fsync`,
-and readback before `switch_root`. Optional `ttyGS0` is opened nonblocking;
-its absence cannot hold the boot path hostage. Failure falls back to the
-diagnostic shell.
+The freestanding `/init` is built with `-mgeneral-regs-only` and audited for
+no accidental FP/NEON opcodes before its explicit test instruction. It does
+not wait for a host serial command. After USB gadget and watchdog handoff, it
+brings up the display, discovers the live slide, audits and prunes retained
+XNU TTBR1 L2 entries onto an 8 KiB `no-map` reserved dummy L3 page
+(`j72-ttbr1-dummy@83d1f0000`, preventing intermittent `0xbf575406`
+`WT_REASON_PT_INVALID` faults), restores and hashes the sleep-hook page,
+loads/configures the signed FP runtime, reloads ANS1 firmware, loads the
+patched `asp.ko` (`0x81` power-dies + `0x1b` open before `0x19` write-unlock),
+and mounts `/dev/asp0n1p3` directly read-write. The RW probe verifies write,
+`fsync`, and readback before `switch_root`. Optional `ttyGS0` is opened
+nonblocking; failure falls back to the diagnostic shell.
 
-V159 corrected V158's ext4 `EINVAL` by passing no mount data argument. The
-standalone image unmasked `omarchy-powerd.service` and includes the in-kernel
-`apple,d2089-tristar-charger` and `apple,j72-bq27545` drivers. This is a
-charging-capable configuration, **not** sustained wall-charger qualification.
-The warm-boot blacklist still excludes Audio MCA, Rogue GPU, VXD, and SIO;
-sleep/suspend targets remain masked. These devices' computer-assisted results
-do not qualify them in warm-boot Linux.
+V162 unblacklists PowerVR (`options powervr exp_hw_support=1` in
+`/etc/modprobe.d/j72-powervr.conf`) and Speaker Audio (`apple_sio`,
+`apple_sio_dma`, `snd_soc_apple_s8000_mca`, `snd_soc_cs42l81`) automatically
+at boot, unmasks `omarchy-powerd.service`, and uses the in-kernel
+`apple,d2089-tristar-charger` and `apple,j72-bq27545` drivers. `apple-vxd`
+remains blacklisted pending firmware extraction, and sleep/suspend targets
+remain masked. Sustained wall-charger charging on warm boot remains to be
+qualified separately.
 
 ## Reuse and verification
 
