@@ -2,18 +2,17 @@
 
 Updated 23 December 2026. [Current support and evidence](J72-PROGRESS.md).
 
-1. **Cold-boot cable-less verification & long soak:** Run an unplugged cold
-   warm-boot on V163c (`0.5.207`) to verify automatic startup of all persisted
-   pieces (`slice_cooldown_us=0`, PowerVR Zink GPU cache, `apple-vxd` H.264
-   decoder via `j72-vxd-enable.service`, disabled `omarchy.agents`, and the
-   `iio-sensor-proxy` M7 buffer-prime drop-in), and investigate occasional
-   post-boot `dwc2` USB NCM timeouts and transient iOS `stage_payload`
-   allocation refusals.
+1. **Long-duration unplugged soak & minor boot polish:** Unplugged cold boot on
+   V163c (`0.5.207`) passed with all persisted subsystems active (`0` failed
+   units); run longer multi-hour unplugged sessions, reduce `iio-sensor-proxy`
+   still-boot polling fallback (`~14%` CPU when booted flat/still), and
+   investigate occasional post-boot `dwc2` USB NCM timeouts and transient iOS
+   `stage_payload` allocation refusals.
 2. **Broader warm-boot charging checks:** Native `apple,d2089-tristar-charger`
    passed a 5-minute `[BrickID]` `1500 mA` soak (`+379..+915 mA`, `50% -> 56%`,
-   `29.3-29.7 C`) and unplug/reconnect (`+664..+801 mA`, `56% -> 57%`). Verify
-   100% charge termination and additional chargers before relaxing retained iOS
-   as a charging fallback.
+   `29.3-29.7 C`), unplug/reconnect (`+664..+801 mA`), and charged cleanly up
+   to `98%` (`4.297 V`, `30.2 C`). Verify full 100% charge termination and
+   additional chargers before relaxing retained iOS as a charging fallback.
 3. **Sleep/suspend & resume:** Keep sleep/suspend targets masked until a safe
    warm-boot resume path (preserving Watchtower, `v116` FP mediation, M7, and
    A7 power domains) is proven.

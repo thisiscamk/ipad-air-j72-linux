@@ -67,10 +67,9 @@ source-level warm-boot `drivers/block/asp.c` `0x81`+`0x1b` init).
     57%`, `4.183 V`, `29.4 C`) with zero kernel/PMIC faults.
   - **M7 accelerometer & automatic screen rotation:** `apple-oscar-accel` +
     `iio-sensor-proxy` + `arch-ipad-rotate-output` delivered live screen
-    rotation (`left-up -> 90`) on the M7 motion-triggered ring buffer
-    (`buffer/enable=1`) at `~0.3-0.7%` CPU (avoiding the `~11-16%` CPU sysfs
-    polling fallback via a persisted `iio-sensor-proxy` `ExecStartPre`
-    buffer-prime drop-in).
+    rotation (`left-up -> 90`). When booted still/flat, `iio-sensor-proxy`'s
+    0.5 s initial buffer probe times out (since patched M7 firmware only sends
+    packets on motion) and falls back to `iio-poll-accel` (`~14%` CPU).
   - **FP cooldown & background tuning:** lowering `v116_runtime_signed`
     `slice_cooldown_us` from `250` to `0` improved a 2-core FP+syscall+`fsync`
     benchmark by **1.94x** (`4,071 ms -> 2,103 ms`) with `11,958,596+` total
@@ -80,17 +79,25 @@ source-level warm-boot `drivers/block/asp.c` `0x81`+`0x1b` init).
   - **`apple-vxd` hardware H.264 decoding:** extracting `apple/vxd-fsa.bin`
     (`28,416` bytes, `REL_1667.0_4__FSA`, SHA-256 matching Orchard's J72
     firmware recipe) locally from the iOS 12.5.7 kernelcache (`AppleVXD393`)
-    and loading `apple_vxd` bound `207f00000.video-codec` (`/dev/video2`,
-    `/dev/media2`, `S264 -> NV12`). Live verification passed 90/90 frames of
-    720p30 High@L4.0 H.264 decode in `846 ms` (~106 FPS) via GStreamer
-    `v4l2slh264dec` with **bit-exact NV12 match** (`124,416,000` bytes)
-    against software `ffmpeg`, passed `libva-v4l2-request` VA-API decode, and
-    played live 1280x720@60fps H.264 + PipeWire 48 kHz audio on screen in `mpv`
-    (`hwdec=vaapi-copy`, `vo=gpu`, `gpu-context=wayland`) with accurate colors,
-    zero VXD/GPU faults, and clean return to `runtime_status=suspended`.
-    Persisted across V163c warm boots via `j72-vxd-enable.service`
-    (`Before=greetd.service`) so `arch-ipad-login-session` automatically
-    exports `GST_PLUGIN_FEATURE_RANK` and `LIBVA_DRIVER_NAME=v4l2_request`.
+    and loading `apple_vxd` bound `207f00000.video-codec` (`S264 -> NV12`).
+    Live verification passed 90/90 frames of 720p30 High@L4.0 H.264 decode in
+    `846 ms` (~106 FPS) via GStreamer `v4l2slh264dec` with **bit-exact NV12
+    match** (`124,416,000` bytes) against software `ffmpeg`, passed
+    `libva-v4l2-request` VA-API decode, and played live 1280x720@60fps H.264 +
+    PipeWire 48 kHz audio on screen in `mpv` (`hwdec=vaapi-copy`, `vo=gpu`,
+    `gpu-context=wayland`) with accurate colors, zero VXD/GPU faults, and
+    clean return to `runtime_status=suspended`. Persisted across V163c warm
+    boots via `j72-vxd-enable.service` (`Before=greetd.service`) so
+    `arch-ipad-login-session` automatically exports `GST_PLUGIN_FEATURE_RANK`
+    and `LIBVA_DRIVER_NAME=v4l2_request`.
+  - **Unplugged cable-less cold-boot verification:** a completely unplugged
+    reboot (`lightning_online=0`) from iOS -> Amethyst -> **Boot Omarchy** ->
+    PIN unlock booted cleanly into the installed desktop with `0` failed
+    systemd units, `cpus_online=0-1`, `slice_cooldown_us=0` auto-applied
+    (`4,012,736` calls, `fail=0`), PowerVR A7 GPU desktop (`labwc` `gles2` +
+    `quickshell` `zink`/`vulkan` on `/dev/dri/renderD128`), `apple-vxd` bound
+    before `greetd`, `iPad Air Speakers`, M7 auto-rotation (`left-up -> 90`),
+    and `omarchy.agents` disabled.
 
 Retained iOS remains kept as a recovery and fallback partition while broader
 charger/100% termination checks and sleep/suspend resume work continue.

@@ -59,9 +59,9 @@ stress test (`taskset -c 0` + `taskset -c 1`) passing with **`3,091,722 /
   testing continues.
 - **M7 accelerometer & automatic screen rotation:** `apple-oscar-accel` +
   `iio-sensor-proxy` + `arch-ipad-rotate-output` delivered live rotation
-  (`left-up -> 90`) on the M7 motion-triggered ring buffer (`buffer/enable=1`,
-  `~0.3-0.7%` CPU vs `~11-16%` in sysfs polling fallback), persisted with a
-  cold-boot buffer-prime drop-in.
+  (`left-up -> 90`); when booted still/flat, `iio-sensor-proxy`'s 0.5 s initial
+  buffer read falls back to `iio-poll-accel` (`~14%` CPU) because the patched
+  M7 firmware only emits packets on motion.
 - **FP runtime & background CPU tuning:** benchmarking `v116_runtime_signed`
   `slice_cooldown_us` `250 -> 0` yielded a **1.94x** speedup (`4,071 ms ->
   2,103 ms` on 2-core FP+syscall+`fsync`, `11.96M+` calls, `fail=0`,
@@ -71,13 +71,20 @@ stress test (`taskset -c 0` + `taskset -c 1`) passing with **`3,091,722 /
 - **`apple-vxd` hardware H.264 video decoding:** provisioning the 28,416-byte
   `REL_1667.0_4__FSA` firmware (`vxd-fsa.bin`, extracted locally from the
   device's iOS 12.5.7 kernelcache matching Orchard's J72 recipe SHA-256) and
-  enabling `apple_vxd` (`/dev/video2`, `/dev/media2`) passed 90/90 frames of
+  enabling `apple_vxd` (`/dev/video0`, `/dev/media0`) passed 90/90 frames of
   720p30 High@L4.0 H.264 decode in `846 ms` (**~106 FPS**) via GStreamer
   `v4l2slh264dec` with **100% bit-exact NV12 match** against software `ffmpeg`,
   passed `libva-v4l2-request` VA-API decode, and played live 1280x720@60fps
   H.264 + PipeWire audio on screen in `mpv` (`hwdec=vaapi-copy`, `vo=gpu`,
   `gpu-context=wayland`) with accurate colors, zero faults, and clean runtime
   PM suspend afterward.
+- **Unplugged cable-less cold-boot verification:** a 100% unplugged reboot
+  (`lightning_online=0`) from iOS -> Amethyst -> **Boot Omarchy** -> PIN
+  unlock passed with `0` failed systemd units, `cpus_online=0-1`,
+  `slice_cooldown_us=0` auto-applied (`4,012,736` calls, `fail=0`), PowerVR A7
+  GPU desktop (`labwc` `gles2` + `quickshell` `zink`/`vulkan` on `renderD128`),
+  `apple-vxd` active before `greetd`, `iPad Air Speakers`, M7 auto-rotation
+  (`left-up -> 90`), and `omarchy.agents` disabled.
 
 Sleep/suspend targets stay masked until a safe warm-boot resume path is proven.
 
