@@ -77,10 +77,23 @@ source-level warm-boot `drivers/block/asp.c` `0x81`+`0x1b` init).
     calls (`fail=0`, `wt_latched=0`, `kpp_hits=0`), persisted via
     `/etc/tmpfiles.d/j72-v116-tuning.conf`, alongside disabling unused
     `omarchy.agents` background collectors in `shell.json`.
+  - **`apple-vxd` hardware H.264 decoding:** extracting `apple/vxd-fsa.bin`
+    (`28,416` bytes, `REL_1667.0_4__FSA`, SHA-256 matching Orchard's J72
+    firmware recipe) locally from the iOS 12.5.7 kernelcache (`AppleVXD393`)
+    and loading `apple_vxd` bound `207f00000.video-codec` (`/dev/video2`,
+    `/dev/media2`, `S264 -> NV12`). Live verification passed 90/90 frames of
+    720p30 High@L4.0 H.264 decode in `846 ms` (~106 FPS) via GStreamer
+    `v4l2slh264dec` with **bit-exact NV12 match** (`124,416,000` bytes)
+    against software `ffmpeg`, passed `libva-v4l2-request` VA-API decode, and
+    played live 1280x720@60fps H.264 + PipeWire 48 kHz audio on screen in `mpv`
+    (`hwdec=vaapi-copy`, `vo=gpu`, `gpu-context=wayland`) with accurate colors,
+    zero VXD/GPU faults, and clean return to `runtime_status=suspended`.
+    Persisted across V163c warm boots via `j72-vxd-enable.service`
+    (`Before=greetd.service`) so `arch-ipad-login-session` automatically
+    exports `GST_PLUGIN_FEATURE_RANK` and `LIBVA_DRIVER_NAME=v4l2_request`.
 
 Retained iOS remains kept as a recovery and fallback partition while broader
-charger/100% termination, `apple-vxd` H.264 firmware, and sleep/suspend resume
-work continue.
+charger/100% termination checks and sleep/suspend resume work continue.
 
 ## Handoff architecture
 

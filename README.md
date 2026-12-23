@@ -68,9 +68,18 @@ stress test (`taskset -c 0` + `taskset -c 1`) passing with **`3,091,722 /
   `wt_latched=0`, persisted via `/etc/tmpfiles.d/j72-v116-tuning.conf`), and
   disabling unused `omarchy.agents` background collectors eliminated periodic
   ~240% CPU spikes.
+- **`apple-vxd` hardware H.264 video decoding:** provisioning the 28,416-byte
+  `REL_1667.0_4__FSA` firmware (`vxd-fsa.bin`, extracted locally from the
+  device's iOS 12.5.7 kernelcache matching Orchard's J72 recipe SHA-256) and
+  enabling `apple_vxd` (`/dev/video2`, `/dev/media2`) passed 90/90 frames of
+  720p30 High@L4.0 H.264 decode in `846 ms` (**~106 FPS**) via GStreamer
+  `v4l2slh264dec` with **100% bit-exact NV12 match** against software `ffmpeg`,
+  passed `libva-v4l2-request` VA-API decode, and played live 1280x720@60fps
+  H.264 + PipeWire audio on screen in `mpv` (`hwdec=vaapi-copy`, `vo=gpu`,
+  `gpu-context=wayland`) with accurate colors, zero faults, and clean runtime
+  PM suspend afterward.
 
-`apple-vxd` remains blacklisted pending firmware provisioning, and
-sleep/suspend targets stay masked.
+Sleep/suspend targets stay masked until a safe warm-boot resume path is proven.
 
 Read the [architecture, Watchtower repair and evidence boundaries](COMPUTER-FREE-BOOT.md)
 and [text-only source map](code/computer-free-boot/README.md). See the
