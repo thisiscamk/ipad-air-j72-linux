@@ -142,8 +142,10 @@ Source patches expose experimental writes but do not make that transaction safe
 or automatic. Normal Orchard install/start services are the integration target.
 
 Current Orchard launches the installed entry repeatably from a connected host:
-the qualified USB-A cable set passed 12/12 direct and powered-hub starts. This
-still is not a PC-free startup; the on-device iOS handoff remains unqualified.
+the qualified USB-A cable set passed 12/12 direct and powered-hub starts. For
+the separate device-specific on-device iOS warm-boot path (live-verified on the
+owner's J72 through V163c `0.5.207`), see
+[COMPUTER-FREE-BOOT.md](COMPUTER-FREE-BOOT.md).
 
 ## 8. Speakers, GPU and browser testing
 
@@ -179,7 +181,9 @@ limit in mind.
 - A reviewed automatic APFS/GPT resize/install transaction for another iPad.
 - Fresh current/reconnect/service-start evidence for charging on the current
   clean installed release and each new physical power source.
-- A working iOS-app or PC-free boot path.
+- A reproducible, generic turnkey packaging of the device-specific iOS
+  warm-boot handoff path (currently live-verified only on the owner's J72; see
+  [COMPUTER-FREE-BOOT.md](COMPUTER-FREE-BOOT.md)).
 
 Those are real remaining tasks, not implicit private commands the reader is
 expected to guess. Use the source and milestone gates now; a turnkey installed

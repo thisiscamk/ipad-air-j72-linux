@@ -59,8 +59,11 @@ manifest, plus `llvm-nm-19` and `llvm-objdump-19`:
 
 The included source does not install or launch anything merely by being
 checked out. Keep retained iOS bootable and verify recovery before a live
-handoff. Warm-boot charging, second consecutive launch, blacklisted
-peripherals and suspend remain outstanding as described in the
+handoff. Repeatable launches, dual-core SMP, cable-less unplugged cold boot,
+PowerVR A7 Zink/Vulkan GPU desktop, `apple-vxd` H.264 decoding, M7
+auto-rotation, and a 5-minute wall-charger soak + reconnect have been verified
+live on the owner's J72; broader charger/100% termination, remaining
+peripherals, upstream Mesa alignment, and suspend remain on the
 [roadmap](../../ROADMAP.md).
 
 Run the repository's offline Python safety-core test with:
