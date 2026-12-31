@@ -1,8 +1,10 @@
 # A7 computer-free warm-boot source map
 
-Updated 23 December 2026. These are **text-only source snapshots** from the
-owner's iPad4,2 / J72AP work. Read the [technical account](../../COMPUTER-FREE-BOOT.md)
-for live evidence and qualification limits. The original
+Updated **1 January 2027**. These are **text-only source snapshots** from the
+owner's iPad4,2 / J72AP work. Read the
+[C\* warm-boot replication guide](../../CSTAR-WARM-BOOT-REPLICATION.md) and
+[technical account](../../COMPUTER-FREE-BOOT.md) for live evidence and
+qualification limits. The original
 [one-shot state helper](one_shot_state.py) and
 [test](test_one_shot_state.py) remain intact; that Python helper models the
 earlier safety core and is not the current standalone iOS worker or attempt
@@ -10,7 +12,8 @@ journal.
 
 | Directory | Contents | Role |
 | --- | --- | --- |
-| [kernel-patches](kernel-patches/) | Watchtower FP hook patch (6 files), warm-boot `drivers/block/asp.c` `0x81`+`0x1b` patch, and `j72-ttbr1-dummy@83d1f0000` DTS reserved-memory patch | Patch Dec 22 `7.3.0-rc1-orchard-apple-4k` and J72 DTB for transparent FP hooks, warm-boot ASP init, and hardened TTBR1 pruning |
+| [cstar-warm-boot](cstar-warm-boot/) | **Latest (1 Jan 2027, Issue #994 / V195):** `m1n1-j72-warm-smp.patch` (`start.S` + `smp.c`), `asp-warm-cold-open.patch` (`7.4.0` `drivers/block/asp.c`), `j72_ans1_prep.c` (`--pmic-prep` + Bridge 10 + ANS1 reload), and `initramfs-init.sh` | Merged warm `m1n1` + `CONFIG_ARM64_CSTAR` (`7.4.0-orchard-apple-4k`) 2-core SMP warm boot with unmodified `apple-adbe-h4` direct scanout and PowerVR G6430 GPU |
+| [kernel-patches](kernel-patches/) | Earlier `7.3.0-rc1` Watchtower FP hook patch (6 files), warm-boot `drivers/block/asp.c` `0x81`+`0x1b` patch, and `j72-ttbr1-dummy@83d1f0000` DTS reserved-memory patch | Earlier `v116` baseline patches for Dec 22 `7.3.0-rc1-orchard-apple-4k` and J72 DTB |
 | [kernel-fp-runtime](kernel-fp-runtime/) | Six C/header/assembly/Makefile source files from the V163c SMP signed runtime | Discover live XNU slide, enter signed XNU EL1 for CPACR, transparently rearm EL0 FP/NEON per CPU using `AIC_TARGET_CPU` steering |
 | [warmboot-init](warmboot-init/) | V162/V163c `/init`, explicit FP test assembly, original MMIO C display code, no-FP audit script | Hardened dummy-L3 TTBR1 prune, sleep-hook page restore, runtime setup, display/ASP bring-up, auto GPU & Speaker Audio, RW root mount, and unattended `switch_root` |
 | [ios-launcher](ios-launcher/) | UIKit app, privileged worker, shared protocol/hash/lock code, V163c handoff C/assembly, CPU1 wake bridge (`bridge-owned-entry-v163-smp.S`), cable-less power policy (`power_policy_v163b.c`), and C tests | Verify selected artifacts, serialize attempts, allow cable-less battery boots (>=50%), stage/read back owned regions, and route CPU0/CPU1 into `m1n1` |

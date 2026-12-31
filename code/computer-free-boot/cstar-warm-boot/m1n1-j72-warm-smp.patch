@@ -1,0 +1,235 @@
+diff --git a/src/smp.c b/src/smp.c
+index 9b2fe77..b1928e7 100644
+--- a/src/smp.c
++++ b/src/smp.c
+@@ -35,6 +35,7 @@ struct spin_table {
+     u64 args[4];
+     u64 retval;
+ };
++_Static_assert(sizeof(struct spin_table) == 64, "spin_table slot must be 64 bytes");
+ 
+ void *_reset_stack;
+ void *_reset_stack_el1;
+@@ -156,6 +157,51 @@ void smp_secondary_entry(void)
+ }
+ 
+ #ifdef WARM_ENTRY
++/* Forward declarations for MMU-on CPU0 / MMU-off CPU1 cache sync. */
++static void smp_warm_publish(struct spin_table *target);
++static void smp_warm_consume(struct spin_table *target);
++
++#ifdef WARM_PLATFORM_J72
++u64 j72_cpu1_stack_top __attribute__((aligned(64)));
++
++void j72_warm_cpu1_pen(void)
++{
++    /* Match CPU0's warm idle controls (kboot.c) so Linux WFI on CPU1 never
++     * enters unrecoverable deep sleep. Stay MMU-off and never touch CPACR. */
++    reg_mask(SYS_IMP_APL_ACC_CFG, ACC_CFG_DEEP_SLEEP | ACC_CFG_BP_SLEEP_MASK, ACC_CFG_BP_SLEEP(3));
++    reg_mask(SYS_IMP_APL_CYC_OVRD,
++             CYC_OVRD_FIQ_MODE_MASK | CYC_OVRD_IRQ_MODE_MASK | CYC_OVRD_WFI_MODE_MASK |
++                 CYC_OVRD_DISABLE_WFI_RET,
++             CYC_OVRD_FIQ_MODE(0) | CYC_OVRD_IRQ_MODE(0) | CYC_OVRD_WFI_MODE(2));
++    sysop("isb");
++
++    volatile struct spin_table *me = &spin_table[1];
++    msr(TPIDR_EL1, 1);
++
++    me->mpidr = mrs(MPIDR_EL1) & 0xFFFFFF;
++    sysop("dsb sy");
++    me->flag = 1;
++    sysop("dsb sy");
++    sysop("sev");
++
++    while (1) {
++        u64 target;
++        while (!(target = me->target)) {
++            sysop("wfe");
++            sysop("isb");
++        }
++        sysop("dsb sy");
++        me->flag++;
++        sysop("dsb sy");
++        u64 a0 = me->args[0], a1 = me->args[1], a2 = me->args[2], a3 = me->args[3];
++        me->retval = ((u64 (*)(u64, u64, u64, u64))target)(a0, a1, a2, a3);
++        sysop("dsb sy");
++        me->target = 0;
++        sysop("dsb sy");
++    }
++}
++#endif
++
+ void smp_warm_secondary_entry(struct warm_smp_mailbox *mailbox)
+ {
+     /* The warm core joins the same spin table protocol without replaying
+@@ -318,7 +364,16 @@ static void smp_start_cpu(int index, int die, int cluster, int core, u64 impl, u
+ 
+     sysop("dsb sy");
+ 
+-#ifdef WARM_ENTRY
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++    /* J72 warm entry: BootROM/WatchTower locks RVBAR_EL3 and routes CPU1
++     * through our wake bridge to _j72_warm_cpu1_entry (image_pa + 0x8fc).
++     * Publish stack pointer and cleared spin_table[index] to PoC for MMU-off CPU1. */
++    UNUSED(impl);
++    j72_cpu1_stack_top = (u64)secondary_stacks[index] + SECONDARY_STACK_SIZE;
++    dc_civac_range(&j72_cpu1_stack_top, sizeof(j72_cpu1_stack_top));
++    smp_warm_publish(&spin_table[index]);
++    sysop("dsb sy");
++#elif defined(WARM_ENTRY)
+     /* This also clears RVBAR_LOCK on supported Apple cores. */
+     if (!smp_program_rvbar(impl)) {
+         printf("Failed!\n");
+@@ -341,6 +396,9 @@ static void smp_start_cpu(int index, int die, int cluster, int core, u64 impl, u
+     write32(cpu_start_base + 0x8 + 4 * cluster, 1 << core);
+ 
+     for (i = 0; i < 100; i++) {
++#ifdef WARM_ENTRY
++        smp_warm_consume(&spin_table[index]);
++#endif
+         sysop("dmb ld");
+         if (spin_table[index].flag)
+             break;
+diff --git a/src/start.S b/src/start.S
+index cd6232e..ca2f0bd 100644
+--- a/src/start.S
++++ b/src/start.S
+@@ -67,6 +67,11 @@ _vectors_start:
+ .type _start, @function
+ _start:
+     mov x19, x0
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++    /* J72's iOS producer passes the physical entry-record address in x1.
++     * Keep it across relocation so C can validate before touching the ADT. */
++    mov x21, x1
++#endif
+ #if defined(WARM_ENTRY) && defined(WARM_PLATFORM_N102)
+     /* Flight breadcrumb at +0x980 of the loader's trace page: the first instructions ran. */
+     mov x0, #0x980
+@@ -74,7 +79,7 @@ _start:
+ #endif
+ 
+     mov w0, 'm'
+-#ifdef WARM_ENTRY
++#if defined(WARM_ENTRY) && !defined(WARM_PLATFORM_J72)
+     /* C* K2: the first call of the warm entry records XNU's inherited
+      * TTBR1/TCR/SCTLR/VBAR before anything in m1n1 can change them.  It
+      * replaces the first (no-op) debug_putc call one for one, so _start and
+@@ -126,6 +131,9 @@ _start:
+ #endif
+     mov x0, x19
+     mov x1, x20
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++    mov x2, x21
++#endif
+     bl _start_c
+     b .
+ 
+@@ -135,6 +143,9 @@ start_el3:
+     mov sp, x8
+     mov x0, x19
+     mov x1, x20
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++    mov x2, x21
++#endif
+     msr tpidr_el3, xzr
+     adrp x6, _stack_bot
+     adr x7, _start_c
+@@ -157,32 +168,14 @@ _warm_secondary_start:
+     b 1b
+ #endif
+ 
+-.globl exc_unk
+-.type exc_unk, @function
+-exc_unk:
+-    mov w0, 0xd /* '\r', clang compat */
+-    bl debug_putc
+-    mov w0, '\n'
+-    bl debug_putc
+-    mov w0, '!'
+-    bl debug_putc
+-    mov w0, 'E'
+-    bl debug_putc
+-    mov w0, 'x'
+-    bl debug_putc
+-    mov w0, 'C'
+-    bl debug_putc
+-    mov w0, ':'
+-    bl debug_putc
+-    mov w0, w9
+-    bl debug_putc
+-    mov w0, '!'
+-    bl debug_putc
+-    mov w0, 0xd /* '\r', clang compat */
+-    bl debug_putc
+-    mov w0, '\n'
+-    bl debug_putc
+-    b reboot
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++    /* J72 wake target routes secondary CPUs (MPIDR Aff0 != 0) to image_pa + 0x8fc. */
++    .org 0x8fc
++.globl _j72_warm_cpu1_entry
++.type _j72_warm_cpu1_entry, @function
++_j72_warm_cpu1_entry:
++    b j72_warm_cpu1_start
++#endif
+ 
+ .globl cpu_reset
+ .type cpu_reset, @function
+@@ -408,6 +401,56 @@ warm_cstar_capture:
+ .size warm_cstar_capture, . - warm_cstar_capture
+ #endif
+ 
++.globl exc_unk
++.type exc_unk, @function
++exc_unk:
++    mov w0, 0xd /* '\r', clang compat */
++    bl debug_putc
++    mov w0, '\n'
++    bl debug_putc
++    mov w0, '!'
++    bl debug_putc
++    mov w0, 'E'
++    bl debug_putc
++    mov w0, 'x'
++    bl debug_putc
++    mov w0, 'C'
++    bl debug_putc
++    mov w0, ':'
++    bl debug_putc
++    mov w0, w9
++    bl debug_putc
++    mov w0, '!'
++    bl debug_putc
++    mov w0, 0xd /* '\r', clang compat */
++    bl debug_putc
++    mov w0, '\n'
++    bl debug_putc
++    b reboot
++
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++.extern j72_cpu1_stack_top
++.extern j72_warm_cpu1_pen
++.globl j72_warm_cpu1_start
++.type j72_warm_cpu1_start, @function
++j72_warm_cpu1_start:
++    msr daifset, #0xf
++    msr spsel, #1
++    isb
++    adrp x1, j72_cpu1_stack_top
++    add x1, x1, :lo12:j72_cpu1_stack_top
++    ldr x1, [x1]
++    mov sp, x1
++    adr x2, _vectors_start
++    msr vbar_el1, x2
++    isb
++    bl j72_warm_cpu1_pen
++1:
++    wfe
++    b 1b
++.size j72_warm_cpu1_start, . - j72_warm_cpu1_start
++#endif
++
+ .pool
+ 
+ #if defined(WARM_ENTRY) && defined(WARM_PLATFORM_N102)

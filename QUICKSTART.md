@@ -143,9 +143,11 @@ or automatic. Normal Orchard install/start services are the integration target.
 
 Current Orchard launches the installed entry repeatably from a connected host:
 the qualified USB-A cable set passed 12/12 direct and powered-hub starts. For
-the separate device-specific on-device iOS warm-boot path (live-verified on the
-owner's J72 through V163c `0.5.207`), see
-[COMPUTER-FREE-BOOT.md](COMPUTER-FREE-BOOT.md).
+the warm iOS-to-Linux handoff without DFU, see
+[CSTAR-WARM-BOOT-REPLICATION.md](CSTAR-WARM-BOOT-REPLICATION.md) (latest
+merged warm `m1n1` + `CONFIG_ARM64_CSTAR` `7.4.0-orchard-apple-4k` 2-core SMP
+path, V195 `0.5.242`) and [COMPUTER-FREE-BOOT.md](COMPUTER-FREE-BOOT.md)
+(including the earlier standalone `V163c` `v116` baseline).
 
 ## 8. Speakers, GPU and browser testing
 

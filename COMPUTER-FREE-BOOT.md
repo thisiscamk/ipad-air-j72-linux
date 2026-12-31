@@ -1,11 +1,68 @@
 # Computer-free iOS-to-Omarchy warm boot on A7
 
-Updated 23 December 2026. This is a source and evidence record for the owner's
-iPad Air 1 Cellular (iPad4,2 / J72AP / A7 S5L8960X), with retained iOS 12.5.7
-and an installed Omarchy-A root. It is an experimental, device-specific warm
-boot. Public source is under [code/computer-free-boot](code/computer-free-boot/README.md).
+Updated **1 January 2027**. This is a source and evidence record for the
+owner's iPad Air 1 Cellular (iPad4,2 / J72AP / A7 S5L8960X), with retained
+iOS 12.5.7 and an installed Omarchy-A root. It is an experimental,
+device-specific warm boot. Public source is under
+[code/computer-free-boot](code/computer-free-boot/README.md).
 
-## Proven result and evidence boundary
+## Merged warm `m1n1` + `CONFIG_ARM64_CSTAR` path (V194–V195, Issue #994 — 31 Dec 2026 – 1 Jan 2027)
+
+For full replication instructions and text-only patches, see
+[CSTAR-WARM-BOOT-REPLICATION.md](CSTAR-WARM-BOOT-REPLICATION.md) and
+[code/computer-free-boot/cstar-warm-boot](code/computer-free-boot/cstar-warm-boot/README.md).
+
+- **Replaces `v116` FP trapping with upstream C\* (`7.4.0-orchard-apple-4k`):**
+  Warm `m1n1` (`WARM_ENTRY=1 WARM_PLATFORM=j72 WARM_XNU_BUILD=16h81`) preserves
+  XNU's live `TTBR1`/`TCR`/`SCTLR`/`VBAR`, walks the XNU page tables to build
+  the keep-bitmap (`P_KBOOT_CSTAR_PLAN` / `P_KBOOT_CSTAR_K2`), initializes
+  S5L8960X DVFS (`cpufreq_init`) and the J72 eDP/ADBE pipe, and boots
+  unmodified upstream `7.4.0-orchard-apple-4k` + unmodified `s5l8960x-j72.dtb`
+  with zero `initcall_blacklist` (`CSTAR verify: 0 errors`, `Checked W+X
+  mappings: passed`, native EL0 FP/SIMD).
+- **V195 (`0.5.242`) — 2-Core C\* Warm SMP — LIVE VERIFIED:**
+  Pins `_j72_warm_cpu1_entry` at `m1n1` `+0x8fc` (matching the existing wake
+  bridge `[bridge_result + 120]`), adds MMU-off zero-FP `j72_warm_cpu1_pen()`
+  (setting CPU1 `SYS_IMP_APL_ACC_CFG` + `SYS_IMP_APL_CYC_OVRD` without touching
+  `CPACR_EL1`), and updates `smp_start_cpu()` to skip locked `RVBAR` and
+  publish/consume `spin_table[1]` across MMU-on CPU0 and MMU-off CPU1. Live
+  evidence:
+  - `m1n1`: `Starting CPU 1 (0:0:1)... Started.`, `FDT: CPU 1 MPIDR=0x1`
+  - Linux: `CSTAR cpu1 registers match the inherited values`, `CPU1: Booted
+    secondary processor 0x0000000001 [0x611f0011]`, `SMP: Total of 2 processors
+    activated.` (`cpus/online: 0-1`, both cores scaling `300–1392 MHz`)
+  - Dual-core C\* FP/SIMD: pinned CPU1 benchmark passed (`99.8 ms`), parallel
+    CPU0+CPU1 FP run passed (`265.6 ms`), and a 4h48m soak passed **`500,000+`
+    C\* handshakes across both cores with `0` failures**.
+- **Unmodified `apple-adbe-h4` direct scanout & PowerVR G6430 GPU:**
+  - `adbe_h4.c` adopts `card1-eDP-1` (`1536x2048@60`, `XR24`) directly.
+  - `powervr` auto-loads without blacklist (`CORE_REVISION 0x00014600`),
+    driving `labwc` + `quickshell` via Zink (`WLR_RENDERER=gles2`,
+    `/dev/dri/renderD128`).
+  - Upgrading `mesa 1:27.0.0.15-1` → Dec 31 `orchard-edge/mesa-dev
+    1:27.0.0.16.233818.gf53b4fc9ccf-2` (`mesa#262` A7 multi-texture hang fix,
+    `mesa#227` per-job BO naming, `#245`, `#247`) plus
+    `powervr.a8_pm_blocks=61` (`linux#752`) resolved the A7 3D watchdog (`arm 1`)
+    and post-reset MMU faults seen during Ladybird YouTube playback (`0` PowerVR
+    faults with `--platform-features=gpu_painting,ycbcr_import`).
+- **Storage, Wi-Fi, Charging & Watchdog:**
+  - Minimal `drivers/block/asp.c` warm cold-open (`0x81` + `0x1b`, gated on
+    `/chosen/apple,aop-handoff-version`) passed RO mount plus 64 KiB RW/sync/
+    `drop_caches=3`/SHA-256 readback before booting `/dev/asp0n1p3` rw (`0`
+    failed systemd units).
+  - `j72_ans1_prep.c --pmic-prep` handles D2089 WLED enable and Wi-Fi PMU
+    reset (`0x0403: 0x0b -> 0x09`); `orchard-a7-wifi.service` is unmasked and
+    enabled.
+  - Confirmed `1500 mA` `[CDP]` charging (`+104 mA` net positive while playing
+    YouTube on 2 cores + PowerVR + Wi-Fi) and `RuntimeWatchdogSec=60s`
+    (`apple-wdt` auto-rebooted cleanly back to retained iOS under heavy 1 GB
+    RAM swap thrash during extended YouTube playback).
+- **Remaining gap vs V163c:** Warm `m1n1` currently still loads `Image.gz`,
+  `s5l8960x-j72.dtb`, and the warm initramfs over USB proxy (`1209:316d`).
+  Moving kernel/initramfs loading on-device inside warm `m1n1` will restore
+  100% cable-less launch on the C\* path.
+
+## Earlier V161–V163c (`7.3.0-rc1` + `v116` runtime) proven result and evidence boundary
 
 The **Boot Omarchy** iOS app and local privileged worker hand off from
 retained iOS to the 4 KiB Orchard Linux `7.3.0-rc1-orchard-apple-4k` kernel
