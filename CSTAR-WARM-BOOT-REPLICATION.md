@@ -158,6 +158,15 @@ mounting your ext4 rootfs read-write:
      CPU1 or touching display/DVFS registers so any hang auto-recovers to iOS.
    - Call `smp_set_wfe_mode(True)` and `smp_start_secondaries()`, verifying
      `smp_is_alive(1) == True` (`Starting CPU 1 (0:0:1)... Started.`).
+   - **Restore the XNU sleep-hook page after CPU1 wakes:** Once CPU1 is parked
+     in `spin_table[1]`, restore the original 32-bit instruction word at
+     `0x803bab014` (`0x14000001`), flush D-cache/I-cache, and verify the page
+     SHA-256 matches the unmodified `16H81` page digest
+     (`6c459901d43b73f8d292b2d0f54d31805e788d76baaecf29a39fff97f243a15c`).
+     Leaving the handoff sleep-hook branch patched causes Watchtower/KPP's
+     randomized `__TEXT_EXEC` integrity check inside `cstar_cpacr_gate()` to
+     silently halt in EL3 (`0xbf575401`, `WT_REASON_INTEGRITY_FAIL`) after
+     roughly 450k–500k C\* handshakes.
    - Run `kboot_prepare_dt()` (confirming `FDT: CPU 1 MPIDR=0x1 release-addr=...`)
      and `P_KBOOT_CSTAR_K2 (0x705)`.
    - Run `cpufreq_init()` and J72 eDP/ADBE bring-up (so `apple-adbe-h4` can
@@ -280,7 +289,10 @@ sudo systemctl reboot
   watchdog resets under sustained playback.
 - **Suspend/resume:** Keep suspend targets masked until safe warm-boot resume
   is proven.
-- **Overnight idle stability:** One 2-core C\* boot ran cleanly for 4h48m
-  (`500,000+` C\* handshakes, `0` failures) before silently wedging while in
-  `omarchy-powerd` `DARK` mode; `RuntimeWatchdogSec=60s` is now enabled to
-  ensure automatic recovery while root-cause investigation continues.
+- **Watchtower sleep-hook integrity restore:** Early V194–V195 C\* boots
+  left the handoff's sleep-hook branch patched at `0x803bab014`, causing
+  Watchtower/KPP's randomized `__TEXT_EXEC` check to silently halt in EL3
+  after ~450k–500k C\* handshakes (4h48m idle / ~35m under YouTube load).
+  Restoring `0x803bab014 = 0x14000001` after `smp_start_secondaries()` and
+  verifying the unmodified page SHA-256 eliminates this fault; keep
+  `RuntimeWatchdogSec=60s` enabled as an extra safety net.
