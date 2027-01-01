@@ -13,12 +13,15 @@ an **iPad Air 1 Cellular (`iPad4,2` / `J72AP` / Apple A7 `S5L8960X`, iOS
 >   own measured XNU segment header for your exact iOS build (`16H81`).
 > - **Keep retained iOS bootable** as your recovery and charging fallback.
 >   Do not erase the iOS APFS partition.
-> - **Current handoff mode:** The iOS `Boot Omarchy` app (`V195 / 0.5.242`)
->   launches warm `m1n1` (`1209:316d`) directly from running iOS without DFU;
->   a host USB proxy script then plans C\* memory placement, wakes CPU1, loads
->   the kernel/DTB/initramfs, and hands off to Linux. Full standalone
->   on-device kernel loading inside warm `m1n1` (without the USB proxy step)
->   is the next integration milestone.
+> - **Current handoff mode (`V196 / 0.5.243`):** **100% on-device cable-free
+>   autoboot** — the iOS `Boot Omarchy` app launches warm `m1n1` with the full
+>   `12.01 MiB` asset (warm `m1n1` + unmodified `s5l8960x-j72.dtb` + C\*
+>   `Image.gz` + warm Omarchy initramfs) staged in RAM. Warm `m1n1`
+>   (`WARM_AUTOBOOT=3`) offers a 3-second optional USB debug proxy window
+>   (`1209:316d`); if no host connects (or no cable is attached),
+>   `j72_cstar_autoboot()` plans C\* placement, unpacks the kernel, wakes CPU1,
+>   initializes display + `cpufreq`, restores XNU sleep-hook page `0x803bab014`,
+>   and boots 2-core Omarchy-A completely on-device (`43.9 s` end-to-end).
 
 ## Architecture
 
@@ -26,16 +29,19 @@ an **iPad Air 1 Cellular (`iPad4,2` / `J72AP` / Apple A7 `S5L8960X`, iOS
 retained iOS 12.5.7 (16H81) + Amethyst tfp0
   -> Boot Omarchy UIKit app ("Let's goooooo!", auto-boot on open)
   -> local root worker (exact device/asset verification, attempt lock)
-  -> handoff plug-in (stages warm m1n1 + J72 entry record, installs wake bridge)
+  -> handoff plug-in (stages 12 MiB asset: warm m1n1 + DTB + Image.gz + initramfs, installs wake bridge)
   -> iOS sleep/wake -> WatchTower/BootROM -> wake bridge
        CPU0 -> image_pa + 0x800 (warm m1n1, preserves XNU TTBR1/TCR/SCTLR/VBAR)
        CPU1 -> image_pa + 0x8fc (_j72_warm_cpu1_entry -> MMU-off j72_warm_cpu1_pen)
-  -> warm m1n1 (1209:316d USB proxy):
-       1. P_KBOOT_CSTAR_PLAN: walks live XNU TTBR1 + anchors -> keep bitmap + zero-overlap placement
-       2. smp_set_wfe_mode(true) + smp_start_secondaries() -> PMGR CPU_START wakes CPU1 into spin_table[1]
-       3. kboot_prepare_dt() + P_KBOOT_CSTAR_K2 -> reserves m1n1, CPU1 stacks, keep bitmap, C* FDT props
-       4. cpufreq_init() + J72 eDP/ADBE pipe bring-up + warm_quiesce()
-       5. kboot_boot() -> unmodified 7.4.0-orchard-apple-4k + unmodified s5l8960x-j72.dtb
+  -> warm m1n1 (WARM_AUTOBOOT=3: optional 3 s USB proxy window, then on-device j72_cstar_autoboot()):
+       1. locate_staged_payload(): parses DTB + Image.gz + m1n1_initramfs after _payload_start
+       2. cstar_plan_only(): walks live XNU TTBR1 + anchors -> keep bitmap + zero-overlap placement
+       3. Unpacks Image.gz, sets /chosen + initrd, arms 60 s WD0
+       4. smp_set_wfe_mode(true) + smp_start_secondaries() -> PMGR CPU_START wakes CPU1 into spin_table[1]
+       5. kboot_prepare_dt() + kboot_cstar_k2_finalize() -> reserves m1n1, CPU1 stacks, keep bitmap, C* FDT props
+       6. cpufreq_init() + on-device J72 eDP/ADBE bring-up (Stages 1-5)
+       7. Restores XNU sleep-hook page 0x803bab014 = 0x14000001 + dc_civac/ic_ivau + SHA-256 verify
+       8. kboot_boot() -> unmodified 7.4.0-orchard-apple-4k + unmodified s5l8960x-j72.dtb
   -> C* Linux (4K pages, native EL0 FP/SIMD, zero v116 runtime, 2x Cyclone SMP):
        - Unmodified apple-adbe-h4 adopts eDP direct scanout (1536x2048@60 XR24)
        - Warm initramfs: j72-ans1-prep --pmic-prep (WLED + Wi-Fi PMU reset),
@@ -70,19 +76,25 @@ retained iOS 12.5.7 (16H81) + Amethyst tfp0
      Omarchy-A rootfs (touch `j72-fwstart.z2fw`, Wi-Fi BCM43241 rev 6,
      PowerVR `gfx-s5l8960x*.bin`, SmartIO audio, VXD `vxd-fsa.bin`).
 
-## Step 1: Build warm `m1n1` with J72 CPU1 warm SMP
+## Step 1: Build warm `m1n1` with J72 CPU1 warm SMP & cable-free autoboot
 
 Start from the Orchard Issue #994 warm `m1n1` branch (`WARM_ENTRY=1` with
 `cstar_loader.c`, `cstar_plan.c`, and J72 `warm_quiesce.c` / `bootargs_j72.c`),
-and apply [m1n1-j72-warm-smp.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-warm-smp.patch):
+apply [m1n1-j72-warm-smp.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-warm-smp.patch)
+and [m1n1-j72-cstar-autoboot.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-cstar-autoboot.patch),
+and copy [j72_cstar_autoboot.c](code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.c)
+and [j72_cstar_autoboot.h](code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.h)
+into `src/` (replacing `<YOUR-EXT4-PARTUUID>` in `j72_cstar_autoboot.c` with
+your measured `/dev/asp0n1p3` GPT partition UUID):
 
 ```sh
-git apply --check code/computer-free-boot/cstar-warm-boot/m1n1-j72-warm-smp.patch
 git apply code/computer-free-boot/cstar-warm-boot/m1n1-j72-warm-smp.patch
+git apply code/computer-free-boot/cstar-warm-boot/m1n1-j72-cstar-autoboot.patch
+cp code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.[ch] src/
 
 make \
-  WARM_ENTRY=1 WARM_PLATFORM=j72 WARM_XNU_BUILD=16h81 \
-  WARM_J72_PROBE=1 CHAINLOADING=1 \
+  BUILDSTD=1 WARM_ENTRY=1 WARM_PLATFORM=j72 WARM_XNU_BUILD=16h81 \
+  WARM_J72_PROBE=1 CHAINLOADING=1 WARM_AUTOBOOT=3 \
   CSTAR_J72_SEGMENTS_HEADER=/path/to/your/j72-xnu-16h81-segments.h \
   -j4 build/m1n1.bin
 ```
@@ -91,13 +103,19 @@ Verify the compiled ELF before packaging:
 - `_start` is at offset `0x800`.
 - `_j72_warm_cpu1_entry` is at exact offset **`0x8fc`** (matching the wake
   bridge secondary jump target `[bridge_result + 120]`).
+- `_end == _payload_start == size(build/m1n1.bin)` (`0x150000` / `1,376,256` B),
+  so appended components land immediately at `_payload_start` beyond `.bss` and
+  the stack.
 - `j72_warm_cpu1_pen` contains **zero FP/SIMD instructions**, **zero
   `cpacr_el1` writes**, and programs CPU1's `SYS_IMP_APL_ACC_CFG` and
   `SYS_IMP_APL_CYC_OVRD` to match CPU0 so Linux `WFI` never deep-sleeps CPU1.
 
-Package `build/m1n1.bin` into your on-device `Boot Omarchy` iOS handoff
-package (updating `boot_identity` with the exact byte length and SHA-256 of
-`build/m1n1.bin`, and keeping a known-good rollback `.deb` pinned on iOS).
+Pack the full 10-component asset (`build/m1n1.bin` + 64 B zero logo + bootargs
++ unmodified `s5l8960x-j72.dtb` + `Image.gz` + `m1n1_initramfs` 18-byte header
++ warm C\* Omarchy initramfs; total `~12.01 MiB`, well within the 16 MiB
+`0x80c000000..0x80d000000` staged prefix) into your on-device `Boot Omarchy`
+iOS package, updating `boot_identity` with the exact loader and DTB hashes and
+keeping a known-good rollback `.deb` pinned on iOS.
 
 ## Step 2: Prepare `7.4.0-orchard-apple-4k` modules and warm `asp.ko`
 
@@ -215,11 +233,15 @@ Once booted into installed Omarchy-A on `7.4.0-orchard-apple-4k`:
        /etc/systemd/system/multi-user.target.wants/orchard-a7-wifi.service
      ```
 
-   - Keep moderate free-page headroom for `brcmfmac` USB RX refill without
-     starving `labwc`:
+   - Switch `/dev/zram0` from `lz4` to **`zstd`** (`3.1×`–`4.0×` compression,
+     cutting swap physical RAM from `~303 MB` to `~205 MB` under YouTube) and
+     keep **`vm.min_free_kbytes = 16384`** so `brcmf_usb_rx_refill`
+     (`GFP_ATOMIC`) never drops its USB RX URBs under heavy memory pressure:
 
      ```sh
-     printf 'vm.min_free_kbytes = 8192\n' | sudo tee /etc/sysctl.d/99-j72-wifi-mem.conf
+     sudo mkdir -p /etc/systemd/zram-generator.conf.d
+     printf '[zram0]\ncompression-algorithm = zstd\n' | sudo tee /etc/systemd/zram-generator.conf.d/99-j72-zstd.conf
+     printf 'vm.min_free_kbytes = 16384\n' | sudo tee /etc/sysctl.d/99-j72-wifi-mem.conf
      ```
 
    - Enable `systemd`'s hardware watchdog on `/dev/watchdog0` (`apple-wdt`) so
@@ -238,11 +260,16 @@ Once booted into installed Omarchy-A on `7.4.0-orchard-apple-4k`:
      inside 4K-page C\*'s 38-bit user VA (tracked in
      [OrchardLinux/orchard#994](https://github.com/OrchardLinux/orchard/issues/994#issuecomment-8254391741)).
    - Additionally, `ladybird-hub` strips `PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1`
-     when spawning `ladybird-probe` and `ladybird-gpu`. Until fixed upstream,
-     wrapper scripts around `ladybird-probe`/`ladybird-gpu` (exporting
-     `PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1`) and an `LD_PRELOAD` `mmap`/`mmap64`
-     reservation clamp on `ladybird-render` allow GPU-painted browsing
+     when spawning `ladybird-probe` and `ladybird-gpu`, and its default
+     per-tab memory limit (`physical_memory_bytes() / 2` = `450 MiB` on a 1 GB
+     iPad) ignores zram swap. Wrapping `ladybird-hub` with
+     `--web-content-memory-limit 1536`, wrapping `ladybird-probe`/`ladybird-gpu`
+     to export `PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, and clamping `mmap`/`mmap64`
+     `PROT_NONE` reservations on `ladybird-render` enable GPU-painted browsing
      (`--platform-features=gpu_painting,ycbcr_import`) including YouTube.
+   - Install `imagemagick` (`pacman -S imagemagick`) so Omarchy's
+     `Background.qml` (`magick identify`) probes wallpaper native dimensions
+     and avoids double-cropping 4:3 wallpapers into a 1:1 tablet square.
 
 ## Step 6: Verification checklist
 
@@ -278,21 +305,17 @@ sudo systemctl reboot
 
 ## Known limitations & remaining work
 
-- **Host USB proxy still used for kernel loading:** Warm `m1n1` boots from iOS
-  without DFU, but currently still receives `Image.gz`, `s5l8960x-j72.dtb`,
-  and the warm initramfs over USB proxy (`1209:316d`). Moving kernel/initramfs
-  loading on-device inside warm `m1n1` (or reading from the FAT boot
-  partition) will restore 100% cable-less launch on the C\* path.
-- **1 GB RAM pressure under heavy web video:** Playing YouTube in Ladybird
-  with 4 `ladybird-render` processes pushes RAM + zram swap hard (`~786/900 MB`
-  RAM + `~700 MB` swap), which can still trigger allocation pressure or
-  watchdog resets under sustained playback.
+- **1 GB RAM pressure under heavy web video:** Ladybird (`2026.12.13`) grows
+  memory at ~100–120 MB/min during YouTube playback (MSE/media buffers). With
+  `zstd` zram + `vm.min_free_kbytes = 16384`, the kernel, PowerVR GPU, and
+  Wi-Fi all stayed fault-free even at `346 MiB` zram physical peak (~`1.1 GiB`
+  swapped), though long YouTube playback still depends on raising Ladybird's
+  per-tab limit (`--web-content-memory-limit`) or upstream Ladybird fixes.
 - **Suspend/resume:** Keep suspend targets masked until safe warm-boot resume
   is proven.
-- **Watchtower sleep-hook integrity restore:** Early V194–V195 C\* boots
-  left the handoff's sleep-hook branch patched at `0x803bab014`, causing
-  Watchtower/KPP's randomized `__TEXT_EXEC` check to silently halt in EL3
-  after ~450k–500k C\* handshakes (4h48m idle / ~35m under YouTube load).
-  Restoring `0x803bab014 = 0x14000001` after `smp_start_secondaries()` and
-  verifying the unmodified page SHA-256 eliminates this fault; keep
-  `RuntimeWatchdogSec=60s` enabled as an extra safety net.
+- **Watchtower sleep-hook integrity restore:** Restoring `0x803bab014 =
+  0x14000001` after `smp_start_secondaries()` and verifying the unmodified
+  `16H81` page SHA-256 is now built directly into `j72_cstar_autoboot.c` and
+  eliminated the ~450k–500k handshake EL3 halt (`3,118,000+` C\* handshakes
+  with `0` failures). Keep `RuntimeWatchdogSec=60s` enabled as an extra safety
+  net.

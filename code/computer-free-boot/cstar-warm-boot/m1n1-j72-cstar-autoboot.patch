@@ -1,0 +1,145 @@
+diff --git a/Makefile b/Makefile
+index 07179e6..fc64749 100644
+--- a/Makefile
++++ b/Makefile
+@@ -240,6 +258,9 @@ MONITOR_OBJS := build/monitor_stub.o
+ 
+ ifeq ($(WARM_ENTRY),1)
+ OBJECTS += warm_quiesce.o warm_aop.o cstar_plan.o cstar_loader.o
++ifeq ($(WARM_PLATFORM),j72)
++OBJECTS += bootargs_j72.o j72_entry_record.o j72_sha256.o j72_cstar_autoboot.o
++endif
+ endif
+ 
+ BUILD_OBJS := $(patsubst %,build/%,$(OBJECTS))
+diff --git a/src/main.c b/src/main.c
+index d7b3fb4..7f90cd3 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -10,13 +10,20 @@
+ #include "cpufreq.h"
+ #include "cpu_regs.h"
+ #include "cstar_loader.h"
++#ifdef WARM_PLATFORM_J72
++#include "j72_cstar_autoboot.h"
++#endif
+ #include "display.h"
+ #include "exception.h"
+ #include "fb.h"
+ #include "firmware.h"
+ #include "gxf.h"
+ #include "heapblock.h"
++#include "kboot.h"
+ #include "mcc.h"
++#ifdef WARM_PLATFORM_J72
++#include "j72_entry_record.h"
++#endif
+ #include "memory.h"
+ #include "nvme.h"
+ #include "payload.h"
+@@ -504,6 +543,15 @@ static void warm_proxy_run_or_chainload(void)
+          * the proxy is served, so a host can still attach. */
+         warm_autoboot_pending = false;
+         warm_debug_stage(WARM_STAGE_AUTOBOOT, WARM_COLOR_GREEN, 16);
++#ifdef WARM_PLATFORM_J72
++        printf("WARM: no proxy host within %d s; starting J72 C* autoboot\n",
++               WARM_AUTOBOOT_SECONDS);
++        ret = j72_cstar_autoboot() == 0 ? 1 : 0;
++        if (!ret) {
++            warm_debug_stage(WARM_STAGE_ERR_AUTOBOOT, WARM_COLOR_RED, 16);
++            printf("WARM: J72 C* autoboot failed; waiting for a proxy host\n");
++        }
++#else
+         printf("WARM: no proxy host within %d s; booting from the internal disk\n",
+                WARM_AUTOBOOT_SECONDS);
+         ret = cstar_boot_entry(NULL, 0) == 0 ? 1 : 0;
+@@ -864,6 +1066,89 @@ void m1n1_main(void)
+     warm_debug_stage(WARM_STAGE_PROXY_POLL, WARM_COLOR_PINK, 64);
+     m1n1_usb_early_up = true;
+     u32 last_usb_state = 0;
++#ifdef WARM_PLATFORM_J72
++    /* Tight-poll DWC2 without mdelay(10) gaps so USBRst/ENUMDone/SETUP events
++     * are handled immediately. With WARM_AUTOBOOT_SECONDS > 0, wait only that
++     * brief window for an optional host proxy override before launching J72
++     * on-device C* autoboot; otherwise wait 20 s and encode DWC2 stage into
++     * an un-kicked WD0 auto-return deadline (10..50 s). */
++#if WARM_AUTOBOOT_SECONDS > 0
++    u64 j72_poll_deadline = usb_ready ? timeout_calculate((u64)WARM_AUTOBOOT_SECONDS * USEC_PER_SEC) : 0;
++    while (usb_ready && !timeout_expired(j72_poll_deadline)) {
++#else
++    u64 j72_poll_deadline = timeout_calculate(20U * USEC_PER_SEC);
++    while (!timeout_expired(j72_poll_deadline)) {
++#endif
++        wdt_kick();
++        for (int j = 0; j < USB_IODEV_COUNT; j++) {
++            iodev_id_t iodev = IODEV_USB0 + j;
++            if (!(iodev_get_usage(iodev) & USAGE_UARTPROXY))
++                continue;
++            usb_iodev_vuart_setup(iodev);
++            iodev_handle_events(iodev);
++            u32 usb_state = usb_iodev_debug_state(iodev);
++            if (usb_state != last_usb_state) {
++                last_usb_state = usb_state;
++                warm_debug_usb_state(usb_state);
++            }
++            if (iodev_can_write(iodev) || iodev_can_write(IODEV_USB_VUART)) {
++                warm_debug_stage(WARM_STAGE_PROXY_CONNECTED, WARM_COLOR_GREEN, 64);
++                if (!wdt_j72_arm_checked(60)) {
++                    while (1)
++                        sysop("wfi");
++                }
++                while (1) {
++                    warm_debug_stage(WARM_STAGE_UARTPROXY, WARM_COLOR_CYAN, 16);
++                    warm_proxy_run_or_chainload();
++                    mdelay(10);
++                }
++            }
++        }
++    }
++#if WARM_AUTOBOOT_SECONDS > 0
++    warm_autoboot_pending = true;
++    warm_proxy_run_or_chainload();
++#endif
++    warm_debug_stage(WARM_STAGE_PROXY_HOLD, WARM_COLOR_MAGENTA, 64);
++    u32 hold_secs = 10;
++    if (last_usb_state & WARM_USB_AHB_ERR)
++        hold_secs = 50;
++    else if (last_usb_state & (WARM_USB_ADDRESS | WARM_USB_SETUP | WARM_USB_CONFIGURED))
++        hold_secs = 40;
++    else if (last_usb_state & WARM_USB_ENUM_DONE)
++        hold_secs = 30;
++    else if (last_usb_state & WARM_USB_NON_HS)
++        hold_secs = 25;
++    else if (last_usb_state & WARM_USB_RESET)
++        hold_secs = 20;
++    if (!wdt_j72_arm_checked(hold_secs)) {
++        while (1)
++            sysop("wfi");
++    }
++    while (1) {
++        /* Do NOT kick WD0 or enter uartproxy_run() until a host actually
++         * connects, guaranteeing an automatic return to iOS after hold_secs. */
++        for (int j = 0; j < USB_IODEV_COUNT; j++) {
++            iodev_id_t iodev = IODEV_USB0 + j;
++            if (!(iodev_get_usage(iodev) & USAGE_UARTPROXY))
++                continue;
++            usb_iodev_vuart_setup(iodev);
++            iodev_handle_events(iodev);
++            if (iodev_can_write(iodev) || iodev_can_write(IODEV_USB_VUART)) {
++                warm_debug_stage(WARM_STAGE_PROXY_CONNECTED, WARM_COLOR_GREEN, 64);
++                if (!wdt_j72_arm_checked(60)) {
++                    while (1)
++                        sysop("wfi");
++                }
++                while (1) {
++                    warm_debug_stage(WARM_STAGE_UARTPROXY, WARM_COLOR_CYAN, 16);
++                    warm_proxy_run_or_chainload();
++                    mdelay(10);
++                }
++            }
++        }
++    }
++#else
+ #if WARM_AUTOBOOT_SECONDS > 0
+     int poll_limit = usb_ready ? WARM_AUTOBOOT_SECONDS * 100 : 0;
+ #else

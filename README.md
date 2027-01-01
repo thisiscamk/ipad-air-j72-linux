@@ -4,47 +4,55 @@ Experimental Orchard/Omarchy-A support for **iPad4,2 / J72AP / Apple A7**.
 Current as of **1 January 2027**. The installed desktop runs from internal
 storage; retained iOS 12.5.7 remains bootable as a charging fallback.
 
-## Latest milestone: Merged warm `m1n1` + `CONFIG_ARM64_CSTAR` (Issue #994, 31 Dec 2026 – 1 Jan 2027)
+## Latest milestone: Cable-free warm `m1n1` + `CONFIG_ARM64_CSTAR` autoboot (`V196`, Issue #994, 1 Jan 2027)
 
 The warm-boot path has moved off the earlier out-of-tree `v116` EL0 FP-trapping
 runtime onto **upstream merged warm `m1n1` + `CONFIG_ARM64_CSTAR`**
-(`7.4.0-orchard-apple-4k`, **V195 / `0.5.242`**), running from retained iOS
-12.5.7 without DFU:
+(`7.4.0-orchard-apple-4k`, **V196 / `0.5.243`**), booting **completely on-device
+from retained iOS 12.5.7 with zero host proxy and no DFU**:
 
-- **Native 4K-page C\* + 2-Core Warm SMP (`V195`):** Warm `m1n1` pins
-  `_j72_warm_cpu1_entry` at `+0x8fc` (matching the existing wake bridge),
+- **Cable-free Stage 4 on-device autoboot (`V196 / 0.5.243`):** Packs the
+  `12.01 MiB` asset (warm `m1n1` + unmodified C\* `s5l8960x-j72.dtb` + C\*
+  `Image.gz` + warm Omarchy initramfs) inside the 16 MiB staged handoff window.
+  Warm `m1n1` (`WARM_AUTOBOOT=3`) offers a 3 s optional USB debug proxy window,
+  then runs `j72_cstar_autoboot()` completely on-device in **2.8 s** (C\*
+  placement plan, gzip kernel unpack, CPU1 WFE spin-table wake, `kboot_prepare_dt`
+  + `kboot_cstar_k2_finalize`, `cpufreq_init`, J72 eDP/ADBE bring-up,
+  WatchTower sleep-hook page `0x803bab014` restore + SHA-256 verification, and
+  `kboot_boot` — `43.9 s` from `Boot Omarchy` arm to live Omarchy-A).
+  `boot-omarchy-worker` auto-clears stale V196 export files on each tap for
+  repeatable launches without SSH cleanup.
+- **Native 4K-page C\* + 2-Core Warm SMP + WatchTower stability:** Warm `m1n1`
+  pins `_j72_warm_cpu1_entry` at `+0x8fc` (matching the existing wake bridge),
   parks CPU1 in an MMU-off zero-FP pen (`j72_warm_cpu1_pen()`) with `ACC_CFG`
   and `CYC_OVRD` idle controls matching CPU0, wakes CPU1 via S5L8960X PMGR
-  `CPU_START`, and hands off to unmodified `7.4.0-orchard-apple-4k` +
-  unmodified `s5l8960x-j72.dtb` (`CSTAR cpu1 registers match the inherited
-  values`, `SMP: Total of 2 processors activated`, `CSTAR verify: 0 errors`,
-  both Cyclone cores scaling `300–1392 MHz`, `500,000+` C\* handshakes across
-  both cores with `0` failures in a 4h48m soak).
+  `CPU_START`, and restores XNU sleep-hook word `0x803bab014 = 0x14000001`
+  after CPU1 is awake (`CSTAR cpu1 registers match the inherited values`,
+  `SMP: Total of 2 processors activated`, `CSTAR verify: 0 errors`, both
+  Cyclone cores scaling `300–1392 MHz`, **`3,118,000+` C\* handshakes across
+  both cores with `0` failures** after the `0x803bab014` fix).
 - **Unmodified upstream `apple-adbe-h4` direct scanout:** Warm `m1n1` brings
-  up the J72 eDP/ADBE display pipe (`v157` stages 1–5) so unmodified upstream
-  `adbe_h4.c` adopts `card1-eDP-1` (`1536x2048@60`, `XR24`) directly.
-- **PowerVR G6430 hardware GPU + YouTube fix:** Un-blacklisted `powervr`
-  (`CORE_REVISION 0x00014600`, `/dev/dri/renderD128`) with `labwc` +
-  `quickshell` running via Zink (`WLR_RENDERER=gles2`). Upgrading Mesa to
-  Dec 31 **`orchard-edge/mesa-dev 1:27.0.0.16.233818.gf53b4fc9ccf-2`**
-  (`mesa#262` A7 multi-texture hang fix, `mesa#227` per-job BO naming, `#245`,
-  `#247`) plus `powervr.a8_pm_blocks=61` (`linux#752`) eliminated the A7 3D
-  watchdog hangs and MMU faults during Ladybird YouTube playback
-  (`--platform-features=gpu_painting,ycbcr_import`, `0` PowerVR faults).
+  up the J72 eDP/ADBE display pipe (`v157` stages 1–5) on-device so unmodified
+  upstream `adbe_h4.c` adopts `card1-eDP-1` (`1536x2048@60`, `XR24`) directly.
+- **PowerVR G6430 hardware GPU + YouTube & 1 GB RAM tuning:** Un-blacklisted
+  `powervr` (`CORE_REVISION 0x00014600`, `/dev/dri/renderD128`) with `labwc` +
+  `quickshell` running via Zink (`WLR_RENDERER=gles2`). Dec 31
+  **`orchard-edge/mesa-dev`** (`mesa#262`, `#227`, `#245`, `#247`) plus
+  `powervr.a8_pm_blocks=61` (`linux#752`) yielded **0 PowerVR faults** across
+  30+ min Awake YouTube soaks (`2,739` BO evictions, `2,363` restores,
+  `restore-fail=0`). Switching `/dev/zram0` to **`zstd`** (`3.1×`–`4.0×`
+  compression) + **`vm.min_free_kbytes = 16384`** eliminated both kernel OOMs
+  and `brcmf_usb_rx_refill` `GFP_ATOMIC` Wi-Fi drops even at `1.1 GiB` swap
+  peak (`346 MiB` physical zram).
 - **ASP warm cold-open & runtime hardening:** Minimal `drivers/block/asp.c`
   warm cold-open (`0x81` + `0x1b`, gated on `/chosen/apple,aop-handoff-version`)
   and `j72_ans1_prep.c` (`--pmic-prep` WLED/Wi-Fi reset + Bridge 10 + clean
-  ANS1 reload preserving live `STKG` TLV) boot the installed `/dev/asp0n1p3`
-  ext4 rootfs cleanly in ~5 s (`0` failed systemd units), with `1500 mA` `[CDP]`
-  net-positive charging (`+104 mA` during YouTube playback),
-  `orchard-a7-wifi.service` auto-start, `vm.min_free_kbytes=8192`, and
+  ANS1 reload preserving live `STKG` TLV) boot `/dev/asp0n1p3` rw cleanly with
+  `orchard-a7-wifi.service` auto-start, `1500 mA` `[CDP]` charging, and
   `RuntimeWatchdogSec=60s` (`apple-wdt`).
-- **How to replicate:** Follow the new
+- **How to replicate:** Follow the
   [C\* warm-boot replication guide](CSTAR-WARM-BOOT-REPLICATION.md) and
   [C\* source snapshots](code/computer-free-boot/cstar-warm-boot/README.md).
-  (Warm `m1n1` currently still receives `Image.gz`/`DTB`/initramfs over USB
-  proxy `1209:316d`; standalone on-device kernel loading inside warm `m1n1`
-  is the next milestone.)
 
 ## Earlier December computer-free warm boot (`V162`–`V163c`, `v116` baseline)
 

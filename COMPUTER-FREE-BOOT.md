@@ -6,7 +6,7 @@ iOS 12.5.7 and an installed Omarchy-A root. It is an experimental,
 device-specific warm boot. Public source is under
 [code/computer-free-boot](code/computer-free-boot/README.md).
 
-## Merged warm `m1n1` + `CONFIG_ARM64_CSTAR` path (V194–V195, Issue #994 — 31 Dec 2026 – 1 Jan 2027)
+## Merged warm `m1n1` + `CONFIG_ARM64_CSTAR` path (V194–V196, Issue #994 — 31 Dec 2026 – 1 Jan 2027)
 
 For full replication instructions and text-only patches, see
 [CSTAR-WARM-BOOT-REPLICATION.md](CSTAR-WARM-BOOT-REPLICATION.md) and
@@ -57,10 +57,20 @@ For full replication instructions and text-only patches, see
     YouTube on 2 cores + PowerVR + Wi-Fi) and `RuntimeWatchdogSec=60s`
     (`apple-wdt` auto-rebooted cleanly back to retained iOS under heavy 1 GB
     RAM swap thrash during extended YouTube playback).
-- **Remaining gap vs V163c:** Warm `m1n1` currently still loads `Image.gz`,
-  `s5l8960x-j72.dtb`, and the warm initramfs over USB proxy (`1209:316d`).
-  Moving kernel/initramfs loading on-device inside warm `m1n1` will restore
-  100% cable-less launch on the C\* path.
+- **V196 (`0.5.243`) — Cable-Free On-Device 2-Core C\* Autoboot — LIVE VERIFIED:**
+  Packs the full `12.01 MiB` asset (warm `m1n1` `WARM_AUTOBOOT=3` + unmodified
+  C\* `s5l8960x-j72.dtb` + C\* `Image.gz` + warm Omarchy initramfs) inside the
+  16 MiB staged handoff prefix. With **zero host proxy running**, warm `m1n1`
+  offers a 3 s optional USB debug window, then executes `j72_cstar_autoboot()`
+  completely on-device in **2.8 s** (C\* plan + zero-overlap checks, gzip
+  unpack, CPU1 WFE spin-table wake, `kboot_prepare_dt` + `kboot_cstar_k2_finalize`,
+  `cpufreq_init`, 5-stage J72 eDP/ADBE display init, XNU sleep-hook page
+  `0x803bab014` restore + SHA-256 verification, and `kboot_boot` — `43.9 s`
+  end-to-end into live 2-core Omarchy-A with `nproc=2`, `online=0-1`,
+  `a8_pm_blocks=61`, `0` PowerVR faults, `wlan0` UP, `zstd` zram,
+  `vm.min_free_kbytes=16384`, and exact unmodified `0x803bab000` SHA-256).
+  `boot-omarchy-worker` auto-clears stale V196 export files before each launch
+  so repeat taps work cleanly with no SSH cleanup.
 
 ## Earlier V161–V163c (`7.3.0-rc1` + `v116` runtime) proven result and evidence boundary
 
