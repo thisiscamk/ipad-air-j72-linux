@@ -1,8 +1,38 @@
 diff --git a/Makefile b/Makefile
-index 07179e6..fc64749 100644
+index 07179e6..110196e 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -240,6 +258,9 @@ MONITOR_OBJS := build/monitor_stub.o
+@@ -101,7 +101,28 @@ $(error unknown WARM_XNU_BUILD $(WARM_XNU_BUILD))
+ endif
+ endif
+ else ifneq ($(WARM_PLATFORM),)
+-ifneq ($(WARM_PLATFORM),j71t)
++ifeq ($(WARM_PLATFORM),j72)
++ifneq ($(WARM_ENTRY),1)
++$(error J72 is only an explicit warm-entry build)
++endif
++ifneq ($(WARM_XNU_BUILD),16h81)
++$(error J72 requires WARM_XNU_BUILD=16h81)
++endif
++ifeq ($(CSTAR_J72_SEGMENTS_HEADER),)
++$(error J72 requires an explicit private CSTAR_J72_SEGMENTS_HEADER)
++endif
++# A7 lacks LSE; emit base ARMv8 atomics instead of unlinked outline helpers.
++BASE_CFLAGS += -DWARM_PLATFORM_J72 -mno-outline-atomics -DCSTAR_J72_SEGMENTS_HEADER=\"$(CSTAR_J72_SEGMENTS_HEADER)\"
++ifneq ($(CSTAR_J72_HOOK_RESTORE_HEADER),)
++BASE_CFLAGS += -DCSTAR_J72_HOOK_RESTORE_HEADER=\"$(CSTAR_J72_HOOK_RESTORE_HEADER)\"
++endif
++ifeq ($(WARM_J72_PROBE),1)
++ifneq ($(CHAINLOADING),1)
++$(error WARM_J72_PROBE requires CHAINLOADING=1)
++endif
++BASE_CFLAGS += -DWARM_J72_PROBE
++endif
++else ifneq ($(WARM_PLATFORM),j71t)
+ $(error unknown WARM_PLATFORM $(WARM_PLATFORM))
+ endif
+ endif
+@@ -240,6 +261,9 @@ MONITOR_OBJS := build/monitor_stub.o
  
  ifeq ($(WARM_ENTRY),1)
  OBJECTS += warm_quiesce.o warm_aop.o cstar_plan.o cstar_loader.o

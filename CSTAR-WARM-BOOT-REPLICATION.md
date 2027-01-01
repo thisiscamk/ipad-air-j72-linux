@@ -84,8 +84,11 @@ apply [m1n1-j72-warm-smp.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72
 and [m1n1-j72-cstar-autoboot.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-cstar-autoboot.patch),
 and copy [j72_cstar_autoboot.c](code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.c)
 and [j72_cstar_autoboot.h](code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.h)
-into `src/` (replacing `<YOUR-EXT4-PARTUUID>` in `j72_cstar_autoboot.c` with
-your measured `/dev/asp0n1p3` GPT partition UUID):
+into `src/`. Neither file contains any hardcoded partition UUID or iOS-build
+physical address: `root=...` is extracted dynamically from the staged
+`chosen.bootargs=` component, and post-SMP sleep-hook restore sites are
+supplied via a local private `CSTAR_J72_HOOK_RESTORE_HEADER` (fail-closed if
+`J72_ENTRY_FLAG_HOOK_RESTORE_NEEDED` is set without sites):
 
 ```sh
 git apply code/computer-free-boot/cstar-warm-boot/m1n1-j72-warm-smp.patch
@@ -96,6 +99,7 @@ make \
   BUILDSTD=1 WARM_ENTRY=1 WARM_PLATFORM=j72 WARM_XNU_BUILD=16h81 \
   WARM_J72_PROBE=1 CHAINLOADING=1 WARM_AUTOBOOT=3 \
   CSTAR_J72_SEGMENTS_HEADER=/path/to/your/j72-xnu-16h81-segments.h \
+  CSTAR_J72_HOOK_RESTORE_HEADER=/path/to/your/j72-16h81-hook-restore.h \
   -j4 build/m1n1.bin
 ```
 

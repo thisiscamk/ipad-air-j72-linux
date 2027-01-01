@@ -20,29 +20,26 @@
 #include "utils.h"
 #include "wdt.h"
 
-#define ARM64_MAGIC       0x644d5241U /* "ARM\x64" */
-#define FDT_MAGIC_BE      0xd00dfeedU
-#define J72_FDT_MAX       0x40000ULL  /* 256 KiB */
-#define J72_SEARCH_BASE   0x820000000ULL
+#define ARM64_MAGIC      0x644d5241U /* "ARM\x64" */
+#define FDT_MAGIC_BE     0xd00dfeedU
+#define J72_FDT_MAX      0x40000ULL  /* 256 KiB */
+#define J72_SEARCH_BASE  0x820000000ULL
+#define J72_ROOT_ARG_MAX 96U
 
-#define XNU_HOOK_PAGE_PA  0x803bab000ULL
-#define XNU_HOOK_W0       0xf0000d3eU
-#define XNU_HOOK_W1       0x910493deU
-#define XNU_HOOK_ORIG_W2  0x14000001U
+#ifdef CSTAR_J72_HOOK_RESTORE_HEADER
+#include CSTAR_J72_HOOK_RESTORE_HEADER
+#define J72_POST_SMP_RESTORE_COUNT \
+    (sizeof(j72_post_smp_restore_sites) / sizeof(j72_post_smp_restore_sites[0]))
+#else
+static const struct warm_post_smp_restore_site *const j72_post_smp_restore_sites = NULL;
+#define J72_POST_SMP_RESTORE_COUNT 0U
+#endif
 
-static const u8 xnu_hook_expected_sha256[32] = {
-    0x6c, 0x45, 0x99, 0x01, 0xd4, 0x3b, 0x73, 0xf8,
-    0xd2, 0x92, 0xb2, 0xd0, 0xf5, 0x4d, 0x31, 0x80,
-    0x5e, 0x78, 0x8d, 0x76, 0xba, 0xae, 0xcf, 0x29,
-    0xa3, 0x9f, 0xff, 0x97, 0xf2, 0x43, 0xa1, 0x5c,
-};
-
-static const char j72_cstar_omarchy_bootargs[] =
+static const char j72_cstar_bootargs_prefix[] =
     "console=tty0 loglevel=7 rdinit=/init "
     "apple_wdt.cold_restart=0 apple_pmgr.kexec_keep_on=1 "
-    "apple_boot.deferred_async=1 linux_a9.entry=ios-warm "
-    "nokaslr root=PARTUUID=<YOUR-EXT4-PARTUUID> "
-    "rootfstype=ext4 rw";
+    "apple_boot.deferred_async=1 linux_a9.entry=ios-warm nokaslr ";
+static const char j72_cstar_bootargs_suffix[] = " rootfstype=ext4 rw";
 
 static const u8 initramfs_tag[14] = {
     'm', '1', 'n', '1', '_', 'i', 'n', 'i', 't', 'r', 'a', 'm', 'f', 's',
@@ -51,6 +48,7 @@ static const u8 initramfs_tag[14] = {
 extern struct cstar_plan_report cstar_plan_report;
 
 static u8 gz_hdr_peek[SZ_16K];
+static char j72_autoboot_cmdline[512];
 
 struct j72_staged_payload {
     const u8 *dtb;
@@ -61,6 +59,7 @@ struct j72_staged_payload {
     size_t initrd_len;
     u64 image_size;
     u64 kernel_alloc_size;
+    char root_arg[J72_ROOT_ARG_MAX];
 };
 
 static inline u32 get_be32(const u8 *p)
@@ -76,6 +75,41 @@ static inline u32 get_le32(const u8 *p)
 static inline bool spans_overlap(u64 a, u64 alen, u64 b, u64 blen)
 {
     return alen && blen && a < b + blen && b < a + alen;
+}
+
+static bool is_safe_root_char(u8 c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '=' || c == '-' || c == '_' || c == '.' || c == '/' || c == ':';
+}
+
+/* Extract the whitespace-delimited `root=...` token from a staged
+ * `chosen.bootargs=...` line so no device-specific PARTUUID is hardcoded. */
+static bool extract_root_arg(const u8 *line, size_t len, char *out, size_t out_cap)
+{
+    size_t i = 0;
+
+    if (!line || !out || out_cap < 8)
+        return false;
+    while (i < len) {
+        while (i < len && (line[i] == ' ' || line[i] == '\t'))
+            i++;
+        size_t start = i;
+        while (i < len && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' &&
+               line[i] != '\n' && line[i] != '\0')
+            i++;
+        size_t tok_len = i - start;
+        if (tok_len > 5 && tok_len < out_cap && memcmp(line + start, "root=", 5) == 0) {
+            for (size_t j = 0; j < tok_len; j++) {
+                if (!is_safe_root_char(line[start + j]))
+                    return false;
+            }
+            memcpy(out, line + start, tok_len);
+            out[tok_len] = '\0';
+            return true;
+        }
+    }
+    return false;
 }
 
 static int peek_gz_kernel_header(const u8 *gz, size_t len, struct kernel_header *hdr)
@@ -138,14 +172,23 @@ static int locate_staged_payload(const struct j72_entry_header *rec,
     while (p + 4 <= end && get_le32(p) == 0)
         p += 4;
 
-    /* Skip optional bootargs text block ("chosen.bootargs=...\n"). */
+    /* Read staged bootargs text block ("chosen.bootargs=...\n") for root=... */
     if (p + 16 <= end && memcmp(p, "chosen.bootargs=", 16) == 0) {
+        const u8 *line_start = p + 16;
+        p = line_start;
         while (p < end && *p != '\n' && *p != '\0')
             p++;
+        size_t line_len = (size_t)(p - line_start);
+        extract_root_arg(line_start, line_len, out->root_arg, sizeof(out->root_arg));
         if (p < end && (*p == '\n' || *p == '\0'))
             p++;
         while (p + 4 <= end && get_le32(p) == 0)
             p += 4;
+    }
+
+    if (!out->root_arg[0]) {
+        printf("J72-AUTO: staged bootargs missing valid root=... token\n");
+        return -1;
     }
 
     /* Walk concatenated DTBs and pick the apple,j72 FDT. */
@@ -204,8 +247,8 @@ static int locate_staged_payload(const struct j72_entry_header *rec,
 
     out->image_size = hdr.image_size;
     out->kernel_alloc_size = ALIGN_UP(hdr.image_size, CSTAR_SZ_2M);
-    printf("J72-AUTO: located dtb=%zu gz=%zu (image=%#lx alloc=%#lx) initrd=%zu\n",
-           out->dtb_len, out->kernel_gz_len, out->image_size,
+    printf("J72-AUTO: located %s dtb=%zu gz=%zu (image=%#lx alloc=%#lx) initrd=%zu\n",
+           out->root_arg, out->dtb_len, out->kernel_gz_len, out->image_size,
            out->kernel_alloc_size, out->initrd_len);
     return 0;
 }
@@ -564,32 +607,53 @@ static int j72_warm_display_init(void)
     return (tg_ok && pll_ok) ? 0 : -1;
 }
 
-static int j72_restore_xnu_sleep_hook(void)
+static int j72_restore_post_smp_sites(const struct j72_entry_header *rec)
 {
-    volatile u32 *page = (volatile u32 *)(uintptr_t)XNU_HOOK_PAGE_PA;
-    u32 w0 = page[3]; /* +0x0c */
-    u32 w1 = page[4]; /* +0x10 */
-    u32 w2 = page[5]; /* +0x14 */
-
-    if (w0 == XNU_HOOK_W0 && w1 == XNU_HOOK_W1 && w2 != XNU_HOOK_ORIG_W2) {
-        page[5] = XNU_HOOK_ORIG_W2;
-        dc_civac_range((void *)(uintptr_t)XNU_HOOK_PAGE_PA, 4096);
-        ic_ivau_range((void *)(uintptr_t)XNU_HOOK_PAGE_PA, 4096);
-        sysop("dsb sy");
-        sysop("isb");
-        printf("J72-AUTO: restored XNU sleep hook 0x803bab014: %#x -> %#x\n", w2, XNU_HOOK_ORIG_W2);
+    if (J72_POST_SMP_RESTORE_COUNT == 0U) {
+        if (rec->flags & J72_ENTRY_FLAG_HOOK_RESTORE_NEEDED) {
+            printf("J72-AUTO: hook restore required but no restore sites configured\n");
+            return -1;
+        }
+        return 0;
     }
 
-    struct j72_sha256 ctx;
-    u8 digest[32];
-    j72_sha256_init(&ctx);
-    j72_sha256_update(&ctx, (const void *)(uintptr_t)XNU_HOOK_PAGE_PA, 4096);
-    j72_sha256_final(&ctx, digest);
-    if (memcmp(digest, xnu_hook_expected_sha256, 32) != 0) {
-        printf("J72-AUTO: XNU sleep-hook page SHA-256 mismatch; refusing boot\n");
-        return -1;
+    for (size_t i = 0; i < J72_POST_SMP_RESTORE_COUNT; i++) {
+        const struct warm_post_smp_restore_site *s = &j72_post_smp_restore_sites[i];
+        if ((s->page_pa & (CSTAR_PAGE - 1)) ||
+            s->page_pa < rec->phys_base ||
+            s->page_pa + CSTAR_PAGE > rec->phys_base + rec->mem_size ||
+            (s->word_offset & 3U) || s->word_offset > CSTAR_PAGE - 4U ||
+            (s->guard_offset & 3U) || s->guard_offset > CSTAR_PAGE - 8U) {
+            printf("J72-AUTO: invalid post-SMP restore site %zu\n", i);
+            return -1;
+        }
+
+        volatile u32 *page = (volatile u32 *)(uintptr_t)s->page_pa;
+        u32 g0 = page[s->guard_offset >> 2];
+        u32 g1 = page[(s->guard_offset >> 2) + 1U];
+        u32 cur = page[s->word_offset >> 2];
+
+        if (g0 == s->guard_w0 && g1 == s->guard_w1 && cur != s->orig_word) {
+            page[s->word_offset >> 2] = s->orig_word;
+            dc_civac_range((void *)(uintptr_t)s->page_pa, CSTAR_PAGE);
+            ic_ivau_range((void *)(uintptr_t)s->page_pa, CSTAR_PAGE);
+            sysop("dsb sy");
+            sysop("isb");
+            printf("J72-AUTO: restored site %zu at %#lx+%#x: %#x -> %#x\n",
+                   i, s->page_pa, s->word_offset, cur, s->orig_word);
+        }
+
+        struct j72_sha256 ctx;
+        u8 digest[32];
+        j72_sha256_init(&ctx);
+        j72_sha256_update(&ctx, (const void *)(uintptr_t)s->page_pa, CSTAR_PAGE);
+        j72_sha256_final(&ctx, digest);
+        if (memcmp(digest, s->expected_page_sha256, 32) != 0) {
+            printf("J72-AUTO: post-SMP restore site %zu SHA-256 mismatch; refusing boot\n", i);
+            return -1;
+        }
+        printf("J72-AUTO: post-SMP restore site %zu SHA-256 verified clean\n", i);
     }
-    printf("J72-AUTO: XNU sleep-hook page SHA-256 verified clean\n");
     return 0;
 }
 
@@ -605,6 +669,13 @@ int j72_cstar_autoboot(void)
 
     if (locate_staged_payload(rec, &pay) < 0)
         return -1;
+
+    int cmd_n = snprintf(j72_autoboot_cmdline, sizeof(j72_autoboot_cmdline), "%s%s%s",
+                         j72_cstar_bootargs_prefix, pay.root_arg, j72_cstar_bootargs_suffix);
+    if (cmd_n <= 0 || (size_t)cmd_n >= sizeof(j72_autoboot_cmdline)) {
+        printf("J72-AUTO: bootargs assembly overflow\n");
+        return -1;
+    }
 
     if (!wdt_j72_arm_checked(60))
         return -1;
@@ -663,7 +734,7 @@ int j72_cstar_autoboot(void)
     printf("J72-AUTO: kernel unpacked %u bytes at %#lx\n", dest_len, kernel_pa);
 
     /* 4. Set /chosen bootargs + warm markers + initrd */
-    if (kboot_set_chosen("bootargs", j72_cstar_omarchy_bootargs) < 0 ||
+    if (kboot_set_chosen("bootargs", j72_autoboot_cmdline) < 0 ||
         kboot_set_chosen("linux,booted-from-kexec", "") < 0 ||
         kboot_set_chosen("linux,booted-from-ios", "") < 0) {
         printf("J72-AUTO: kboot_set_chosen failed\n");
@@ -706,8 +777,8 @@ int j72_cstar_autoboot(void)
     if (j72_warm_display_init() < 0)
         return -1;
 
-    /* 8. Restore XNU sleep-hook page AFTER CPU1 is awake so WatchTower stays happy */
-    if (j72_restore_xnu_sleep_hook() < 0)
+    /* 8. Restore post-SMP XNU sites AFTER CPU1 is awake so WatchTower stays happy */
+    if (j72_restore_post_smp_sites(rec) < 0)
         return -1;
 
     /* 9. Fresh 60s safety watchdog into Linux boot */
