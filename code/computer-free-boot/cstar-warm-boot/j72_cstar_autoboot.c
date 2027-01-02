@@ -6,6 +6,7 @@
 
 #if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72) && defined(CHAINLOADING)
 
+#include "adt.h"
 #include "cpufreq.h"
 #include "cstar_loader.h"
 #include "cstar_plan.h"
@@ -14,6 +15,7 @@
 #include "kboot.h"
 #include "libfdt/libfdt.h"
 #include "memory.h"
+#include "pmgr.h"
 #include "smp.h"
 #include "string.h"
 #include "tinf/tinf.h"
@@ -607,6 +609,137 @@ static int j72_warm_display_init(void)
     return (tg_ok && pll_ok) ? 0 : -1;
 }
 
+#define J72_I2C_MTXFIFO        0x00U
+#define J72_I2C_MRXFIFO        0x04U
+#define J72_I2C_SMSTA          0x14U
+#define J72_I2C_IMASK          0x18U
+#define J72_I2C_CTL            0x1cU
+#define J72_I2C_REV            0x28U
+#define J72_I2C_MTX_READ       BIT(10)
+#define J72_I2C_MTX_STOP       BIT(9)
+#define J72_I2C_MTX_START      BIT(8)
+#define J72_I2C_MRX_EMPTY      BIT(8)
+#define J72_I2C_SMSTA_XEN      BIT(27)
+#define J72_I2C_SMSTA_ERR      (BIT(6) | BIT(21) | BIT(22) | BIT(23))
+#define J72_I2C_CTL_EN         BIT(11)
+#define J72_I2C_CTL_MTR        BIT(9)
+#define J72_I2C_CTL_LEGACY_100 (0x700U | 15U)
+
+static int j72_i2c_open(const char *adt_node, u64 *base_out, u32 *ctl_out)
+{
+    int path[8];
+    if (adt_path_offset_trace(adt, adt_node, path) < 0)
+        return -1;
+    u64 base = 0;
+    if (adt_get_reg(adt, path, "reg", 0, &base, NULL) < 0 || !base)
+        return -1;
+    if (pmgr_adt_power_enable(adt_node) < 0)
+        return -1;
+
+    u32 rev = read32(base + J72_I2C_REV);
+    u32 ctl = J72_I2C_CTL_LEGACY_100 | ((rev >= 6U) ? J72_I2C_CTL_EN : 0U);
+    write32(base + J72_I2C_IMASK, 0);
+    write32(base + J72_I2C_CTL, ctl | J72_I2C_CTL_MTR);
+    for (int i = 0; i < 64; i++) {
+        if (read32(base + J72_I2C_MRXFIFO) & J72_I2C_MRX_EMPTY)
+            break;
+    }
+    write32(base + J72_I2C_SMSTA, 0xffffffffU);
+    write32(base + J72_I2C_CTL, ctl);
+    *base_out = base;
+    *ctl_out = ctl;
+    return 0;
+}
+
+static int j72_i2c_wait(u64 base, u32 ctl)
+{
+    if (poll32(base + J72_I2C_SMSTA, J72_I2C_SMSTA_XEN, J72_I2C_SMSTA_XEN, 25000)) {
+        write32(base + J72_I2C_CTL, ctl | J72_I2C_CTL_MTR);
+        write32(base + J72_I2C_SMSTA, 0xffffffffU);
+        return -1;
+    }
+    u32 st = read32(base + J72_I2C_SMSTA);
+    write32(base + J72_I2C_SMSTA, st);
+    if (st & J72_I2C_SMSTA_ERR) {
+        write32(base + J72_I2C_CTL, ctl | J72_I2C_CTL_MTR);
+        return -1;
+    }
+    return 0;
+}
+
+static int j72_i2c_rd1(u64 base, u32 ctl, u8 addr, u16 reg, bool reg16, u8 *out)
+{
+    write32(base + J72_I2C_SMSTA, 0xffffffffU);
+    write32(base + J72_I2C_CTL, ctl);
+    write32(base + J72_I2C_MTXFIFO, J72_I2C_MTX_START | ((u32)addr << 1));
+    if (reg16)
+        write32(base + J72_I2C_MTXFIFO, (reg >> 8) & 0xffU);
+    write32(base + J72_I2C_MTXFIFO, reg & 0xffU);
+    write32(base + J72_I2C_MTXFIFO, J72_I2C_MTX_START | ((u32)addr << 1) | 1U);
+    write32(base + J72_I2C_MTXFIFO, J72_I2C_MTX_READ | J72_I2C_MTX_STOP | 1U);
+    if (j72_i2c_wait(base, ctl) < 0)
+        return -1;
+    u32 rx = read32(base + J72_I2C_MRXFIFO);
+    if (rx & J72_I2C_MRX_EMPTY)
+        return -1;
+    *out = (u8)(rx & 0xffU);
+    return 0;
+}
+
+static int j72_i2c_wr1(u64 base, u32 ctl, u8 addr, u16 reg, bool reg16, u8 val)
+{
+    write32(base + J72_I2C_SMSTA, 0xffffffffU);
+    write32(base + J72_I2C_CTL, ctl);
+    write32(base + J72_I2C_MTXFIFO, J72_I2C_MTX_START | ((u32)addr << 1));
+    if (reg16)
+        write32(base + J72_I2C_MTXFIFO, (reg >> 8) & 0xffU);
+    write32(base + J72_I2C_MTXFIFO, reg & 0xffU);
+    write32(base + J72_I2C_MTXFIFO, J72_I2C_MTX_STOP | (u32)val);
+    return j72_i2c_wait(base, ctl);
+}
+
+/*
+ * Clear iOS warm-boot charger state so Linux's apple-tristar-charger probes
+ * cleanly just as it does after a cold iBoot boot:
+ *  - D2089 PMIC (i2c0 0x3c) reg 0x0010 bit 2 (INPUT_SUSPEND), left set by iOS
+ *    on unplugged warm boots (never touch bit 0 standby).
+ *  - CBTL1610 Tristar (i2c2 0x1a) regs 0x01 (CBTL_MUX_ROUTE) & 0x03
+ *    (CBTL_MUX_STATE), left non-zero (0x01/0x00) by iOS on plugged-in boots.
+ * Non-fatal: never block Linux boot if an I2C transfer fails.
+ */
+static void j72_warm_charger_prep(void)
+{
+    u64 base = 0;
+    u32 ctl = 0;
+    u8 v = 0, v2 = 0;
+
+    if (j72_i2c_open("/arm-io/i2c0", &base, &ctl) == 0 &&
+        j72_i2c_rd1(base, ctl, 0x3c, 0x0010, true, &v) == 0) {
+        if (v & 0x04U) {
+            u8 next = (u8)(v & ~0x04U);
+            if (j72_i2c_wr1(base, ctl, 0x3c, 0x0010, true, next) == 0 &&
+                j72_i2c_rd1(base, ctl, 0x3c, 0x0010, true, &v2) == 0)
+                printf("J72-AUTO: PMIC 0x0010 cleared INPUT_SUSPEND %#02x->%#02x\n", v, v2);
+        } else {
+            printf("J72-AUTO: PMIC 0x0010=%#02x (ok)\n", v);
+        }
+    } else {
+        printf("J72-AUTO: PMIC 0x0010 prep skipped (i2c0 unavailable)\n");
+    }
+
+    if (j72_i2c_open("/arm-io/i2c2", &base, &ctl) == 0) {
+        for (u8 reg = 0x01; reg <= 0x03; reg += 2) {
+            if (j72_i2c_rd1(base, ctl, 0x1a, reg, false, &v) == 0 && v != 0) {
+                if (j72_i2c_wr1(base, ctl, 0x1a, reg, false, 0x00) == 0 &&
+                    j72_i2c_rd1(base, ctl, 0x1a, reg, false, &v2) == 0)
+                    printf("J72-AUTO: Tristar %#02x cleared %#02x->%#02x\n", reg, v, v2);
+            }
+        }
+    } else {
+        printf("J72-AUTO: Tristar mux prep skipped (i2c2 unavailable)\n");
+    }
+}
+
 static int j72_restore_post_smp_sites(const struct j72_entry_header *rec)
 {
     if (J72_POST_SMP_RESTORE_COUNT == 0U) {
@@ -770,12 +903,13 @@ int j72_cstar_autoboot(void)
         return -1;
     }
 
-    /* 7. Init cpufreq and J72 eDP/ADBE display */
+    /* 7. Init cpufreq, J72 eDP/ADBE display, and warm PMIC/Tristar charger state */
     if (!wdt_j72_arm_checked(60))
         return -1;
     cpufreq_init();
     if (j72_warm_display_init() < 0)
         return -1;
+    j72_warm_charger_prep();
 
     /* 8. Restore post-SMP XNU sites AFTER CPU1 is awake so WatchTower stays happy */
     if (j72_restore_post_smp_sites(rec) < 0)

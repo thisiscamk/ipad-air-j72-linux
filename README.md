@@ -1,27 +1,34 @@
 # Omarchy-A on iPad Air 1 Cellular (J72)
 
 Experimental Orchard/Omarchy-A support for **iPad4,2 / J72AP / Apple A7**.
-Current as of **1 January 2027**. The installed desktop runs from internal
+Current as of **2 January 2027**. The installed desktop runs from internal
 storage; retained iOS 12.5.7 remains bootable as a charging fallback.
 
-## Latest milestone: Cable-free warm `m1n1` + `CONFIG_ARM64_CSTAR` autoboot (`V196`, Issue #994, 1 Jan 2027)
+## Latest milestone: Cable-free warm `m1n1` + `CONFIG_ARM64_CSTAR` autoboot (`V197`, Issue #994, 2 Jan 2027)
 
-The warm-boot path has moved off the earlier out-of-tree `v116` EL0 FP-trapping
-runtime onto **upstream merged warm `m1n1` + `CONFIG_ARM64_CSTAR`**
-(`7.4.0-orchard-apple-4k`, **V196 / `0.5.243`**), booting **completely on-device
+The warm-boot path runs on **upstream merged warm `m1n1` + `CONFIG_ARM64_CSTAR`**
+(`7.4.0-orchard-apple-4k`, **V197 / `0.5.244`**), booting **completely on-device
 from retained iOS 12.5.7 with zero host proxy and no DFU**:
 
-- **Cable-free Stage 4 on-device autoboot (`V196 / 0.5.243`):** Packs the
+- **Cable-free Stage 4 on-device autoboot (`V197 / 0.5.244`):** Packs the
   `12.01 MiB` asset (warm `m1n1` + unmodified C\* `s5l8960x-j72.dtb` + C\*
   `Image.gz` + warm Omarchy initramfs) inside the 16 MiB staged handoff window.
   Warm `m1n1` (`WARM_AUTOBOOT=3`) offers a 3 s optional USB debug proxy window,
   then runs `j72_cstar_autoboot()` completely on-device in **2.8 s** (C\*
   placement plan, gzip kernel unpack, CPU1 WFE spin-table wake, `kboot_prepare_dt`
   + `kboot_cstar_k2_finalize`, `cpufreq_init`, J72 eDP/ADBE bring-up,
-  WatchTower sleep-hook page `0x803bab014` restore + SHA-256 verification, and
-  `kboot_boot` — `43.9 s` from `Boot Omarchy` arm to live Omarchy-A).
-  `boot-omarchy-worker` auto-clears stale V196 export files on each tap for
-  repeatable launches without SSH cleanup.
+  WatchTower sleep-hook page `0x803bab014` restore + SHA-256 verification,
+  `j72_warm_charger_prep()`, and `kboot_boot` — `43.9 s` from `Boot Omarchy`
+  arm to live Omarchy-A). `BootOmarchy.app` auto-retries `0.5 s × 20` on
+  startup (`"Waiting for root worker…"`) right after Amethyst, and
+  `boot-omarchy-worker` auto-clears stale export files for repeatable launches.
+- **Native warm-boot charging (`j72_warm_charger_prep()` in V197):** Clears
+  iOS-inherited `D2089` PMIC (`i2c0`, `0x3c`) reg `0x0010` bit 2 (`0x04`,
+  `INPUT_SUSPEND`, leaving bit 0 standby untouched) and `CBTL1610` Tristar
+  (`i2c2`, `0x1a`) `0x01`/`0x03` (`CBTL_MUX_ROUTE`) right before `kboot_boot()`.
+  Linux `apple_tristar_charger` now probes straight to **`1500 mA` `[CDP]`**
+  on plugged-in warm boots without physical replug (and avoids silent drain
+  after unplugged warm boots).
 - **Native 4K-page C\* + 2-Core Warm SMP + WatchTower stability:** Warm `m1n1`
   pins `_j72_warm_cpu1_entry` at `+0x8fc` (matching the existing wake bridge),
   parks CPU1 in an MMU-off zero-FP pen (`j72_warm_cpu1_pen()`) with `ACC_CFG`
@@ -34,22 +41,27 @@ from retained iOS 12.5.7 with zero host proxy and no DFU**:
 - **Unmodified upstream `apple-adbe-h4` direct scanout:** Warm `m1n1` brings
   up the J72 eDP/ADBE display pipe (`v157` stages 1–5) on-device so unmodified
   upstream `adbe_h4.c` adopts `card1-eDP-1` (`1536x2048@60`, `XR24`) directly.
-- **PowerVR G6430 hardware GPU + YouTube & 1 GB RAM tuning:** Un-blacklisted
-  `powervr` (`CORE_REVISION 0x00014600`, `/dev/dri/renderD128`) with `labwc` +
-  `quickshell` running via Zink (`WLR_RENDERER=gles2`). Dec 31
-  **`orchard-edge/mesa-dev`** (`mesa#262`, `#227`, `#245`, `#247`) plus
-  `powervr.a8_pm_blocks=61` (`linux#752`) yielded **0 PowerVR faults** across
-  30+ min Awake YouTube soaks (`2,739` BO evictions, `2,363` restores,
-  `restore-fail=0`). Switching `/dev/zram0` to **`zstd`** (`3.1×`–`4.0×`
-  compression) + **`vm.min_free_kbytes = 16384`** eliminated both kernel OOMs
-  and `brcmf_usb_rx_refill` `GFP_ATOMIC` Wi-Fi drops even at `1.1 GiB` swap
-  peak (`346 MiB` physical zram).
-- **ASP warm cold-open & runtime hardening:** Minimal `drivers/block/asp.c`
-  warm cold-open (`0x81` + `0x1b`, gated on `/chosen/apple,aop-handoff-version`)
-  and `j72_ans1_prep.c` (`--pmic-prep` WLED/Wi-Fi reset + Bridge 10 + clean
-  ANS1 reload preserving live `STKG` TLV) boot `/dev/asp0n1p3` rw cleanly with
-  `orchard-a7-wifi.service` auto-start, `1500 mA` `[CDP]` charging, and
-  `RuntimeWatchdogSec=60s` (`apple-wdt`).
+- **PowerVR G6430 GPU qualified & upstreamed (`orchard#461`):** With
+  `omarchy-a-dev 0.6.4.1531` (`omarchy-a#624` `QSG_RHI_BACKEND=vulkan`,
+  `GSK_RENDERER=vulkan`, Labwc Zink) + `mesa-dev 1:27.0.0.16.233818` + `1.8 G`
+  `zstd` zram, J72 passed `gpu-probe`, 300-frame Wayland FIFO `vkcube` (`58.0
+  fps`), all 7 `glmark2-es2-wayland` scenes, and a controlled 7-page `#461`
+  A/B comparison tying software on Page 7 endurance (`122,886` GPU jobs, `0`
+  faults, `0` restore/pin failures, clean runtime suspend, `60 MB` lower idle
+  shell PSS, `35%` less browser CPU). Upstream PRs opened & ready for review:
+  [OrchardLinux/linux#834](https://github.com/OrchardLinux/linux/pull/834)
+  (enable Apple A7 `PVR_GPU_SUPPORTED` by default) and
+  [OrchardLinux/orchard#1138](https://github.com/OrchardLinux/orchard/pull/1138)
+  (update A7 compatibility matrix).
+- **ASP warm cold-open & 3×3 `startbench` DFU vs. C\* proof:** Minimal
+  `drivers/block/asp.c` warm cold-open (`0x81` + `0x1b`, gated on
+  `/chosen/linux,booted-from-ios`) is upstreamed in
+  [OrchardLinux/linux#852](https://github.com/OrchardLinux/linux/pull/852)
+  (verified on both J72 `16H81` and J85 `16H88`). A full 3×3 alternating
+  `startbench` comparison ([results/startbench-2027-01-02/](results/startbench-2027-01-02/compare-3x3.txt))
+  measured **0.0024% FP overhead**, **0.000 µs task-switch FP overhead**,
+  **0 FP state lost** (`1.63M+` rounds), and `1.989×` dual-core speedup vs DFU
+  (`-31.1 MiB` RAM for the retained XNU/C\* monitor, `128 GiB` 38-bit VA).
 - **How to replicate:** Follow the
   [C\* warm-boot replication guide](CSTAR-WARM-BOOT-REPLICATION.md) and
   [C\* source snapshots](code/computer-free-boot/cstar-warm-boot/README.md).

@@ -1,0 +1,26 @@
+{
+  "version": 1, "label": "ios-v197-cstar", "kernel": "7.4.0-orchard-apple-4k", "page_size": 4096, "cpus": 2,
+  "khz_max": 1392000, "temp_before": 32900, "results": {"cpus": {"value": 2, "unit": "count"},
+  "memory_total": {"value": 900.23, "unit": "MiB"},
+  "largest_reservation": {"value": 128, "unit": "GiB"},
+  "int_loop": {"value": 4.43188, "unit": "ns"},
+  "fp_loop": {"value": 8.63938, "unit": "ns"},
+  "stolen_int": {"value": 2.77114, "unit": "percent"},
+  "stolen_fp": {"value": 2.77424, "unit": "percent"},
+  "fp_price": {"value": 0.00239583, "unit": "percent"},
+  "stolen_int_gaps": {"value": 397, "unit": "per_s"},
+  "stolen_fp_gaps": {"value": 397, "unit": "per_s"},
+  "switch_int": {"value": 6.48104, "unit": "us"},
+  "switch_fp": {"value": 6.48111, "unit": "us"},
+  "page_walk": {"value": 104.849, "unit": "ns"},
+  "copy": {"value": 2.47937, "unit": "GB/s"},
+  "fp_all_cpus_speedup": {"value": 1.99163, "unit": "x"},
+  "timer_late_p50": {"value": 56.744, "unit": "us"},
+  "timer_late_p99": {"value": 64.923, "unit": "us"},
+  "timer_late_max": {"value": 5222.61, "unit": "us"},
+  "fp_state_lost": {"value": 0, "unit": "rounds"},
+  "fp_state_checked": {"value": 272274, "unit": "rounds"},
+  "fsync_p50": {"value": 11586, "unit": "us"},
+  "fsync_p99": {"value": 15382.4, "unit": "us"}
+  }, "temp_after": 34200
+}

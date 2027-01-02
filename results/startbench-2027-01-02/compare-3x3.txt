@@ -1,0 +1,30 @@
+base: 3 runs, dfu / 7.3.0-rc1-orchard-apple-4k / 4K / max 1392 MHz
+test: 3 runs, ios-v197-cstar / 7.4.0-orchard-apple-4k / 4K / max 1392 MHz
+
+                               base       test  unit       change   spread
+cpus                              2          2  count       +0.0%     0.0%  
+memory_total                  931.4      900.3  MiB         -3.3%     0.0%  worse
+largest_reservation       1.311e+05        128  GiB        -99.9%     0.0%  worse
+int_loop                      4.434      4.433  ns          -0.0%    14.7%  
+fp_loop                       8.662      8.641  ns          -0.2%     0.0%  better
+stolen_int                    2.745      2.783  percent  +0.038pt  0.046pt  
+stolen_fp                     2.757      2.781  percent  +0.024pt  0.032pt  
+fp_price                    0.01289   0.002396  percent  -0.010pt  0.030pt  
+stolen_int_gaps                 398        397  per_s       -0.3%     0.8%  
+stolen_fp_gaps                  398        397  per_s       -0.3%     0.5%  
+switch_int                    6.677      6.469  us          -3.1%     0.5%  better
+switch_fp                     6.664      6.473  us          -2.9%     0.1%  better
+page_walk                       104      104.8  ns          +0.8%     0.7%  worse
+copy                          2.496      2.493  GB/s        -0.1%     1.0%  
+fp_all_cpus_speedup            1.98      1.989  x           +0.5%     5.8%  
+timer_late_p50                56.49      56.74  us          +0.4%     0.1%  worse
+timer_late_p99                67.47      64.92  us          -3.8%    16.7%  
+timer_late_max                 5844       6109  us          +4.5%    37.7%  
+fp_state_lost                     0          0  rounds         +0        0  
+fp_state_checked          2.722e+05  2.725e+05  rounds      +0.1%     0.2%  
+fsync_p50                 1.109e+04  1.159e+04  us          +4.4%     3.0%  worse
+fsync_p99                 1.523e+04  1.528e+04  us          +0.4%     0.8%  
+
+What FP costs on top of integer work (this is where the methods differ):
+  CPU time      base 0.0129 %    test 0.0024 %
+  task switch   base -0.014 us   test 0.000 us

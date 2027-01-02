@@ -1,6 +1,6 @@
 # Replicating the J72 Warm `m1n1` + `CONFIG_ARM64_CSTAR` Boot (Issue #994)
 
-Updated **1 January 2027**. This guide documents how to replicate the
+Updated **2 January 2027**. This guide documents how to replicate the
 live-verified **merged warm `m1n1` + C\* (`7.4.0-orchard-apple-4k`, 2-core
 SMP, unmodified `apple-adbe-h4` direct scanout, PowerVR G6430 GPU)** boot on
 an **iPad Air 1 Cellular (`iPad4,2` / `J72AP` / Apple A7 `S5L8960X`, iOS
@@ -13,15 +13,18 @@ an **iPad Air 1 Cellular (`iPad4,2` / `J72AP` / Apple A7 `S5L8960X`, iOS
 >   own measured XNU segment header for your exact iOS build (`16H81`).
 > - **Keep retained iOS bootable** as your recovery and charging fallback.
 >   Do not erase the iOS APFS partition.
-> - **Current handoff mode (`V196 / 0.5.243`):** **100% on-device cable-free
->   autoboot** — the iOS `Boot Omarchy` app launches warm `m1n1` with the full
->   `12.01 MiB` asset (warm `m1n1` + unmodified `s5l8960x-j72.dtb` + C\*
->   `Image.gz` + warm Omarchy initramfs) staged in RAM. Warm `m1n1`
->   (`WARM_AUTOBOOT=3`) offers a 3-second optional USB debug proxy window
->   (`1209:316d`); if no host connects (or no cable is attached),
+> - **Current handoff mode (`V197 / 0.5.244`):** **100% on-device cable-free
+>   autoboot** — the iOS `Boot Omarchy` app (with automatic `0.5 s × 20` startup
+>   retry while `boot-omarchy-worker` initializes after Amethyst) launches warm
+>   `m1n1` with the full `12.01 MiB` asset (warm `m1n1` + unmodified
+>   `s5l8960x-j72.dtb` + C\* `Image.gz` + warm Omarchy initramfs) staged in RAM.
+>   Warm `m1n1` (`WARM_AUTOBOOT=3`) offers a 3-second optional USB debug proxy
+>   window (`1209:316d`); if no host connects (or no cable is attached),
 >   `j72_cstar_autoboot()` plans C\* placement, unpacks the kernel, wakes CPU1,
 >   initializes display + `cpufreq`, restores XNU sleep-hook page `0x803bab014`,
->   and boots 2-core Omarchy-A completely on-device (`43.9 s` end-to-end).
+>   clears iOS-inherited `D2089`/`CBTL1610` charger latches
+>   (`j72_warm_charger_prep()`), and boots 2-core Omarchy-A completely on-device
+>   (`43.9 s` end-to-end, probing straight to `1500 mA` `[CDP]` when plugged in).
 
 ## Architecture
 
@@ -41,7 +44,8 @@ retained iOS 12.5.7 (16H81) + Amethyst tfp0
        5. kboot_prepare_dt() + kboot_cstar_k2_finalize() -> reserves m1n1, CPU1 stacks, keep bitmap, C* FDT props
        6. cpufreq_init() + on-device J72 eDP/ADBE bring-up (Stages 1-5)
        7. Restores XNU sleep-hook page 0x803bab014 = 0x14000001 + dc_civac/ic_ivau + SHA-256 verify
-       8. kboot_boot() -> unmodified 7.4.0-orchard-apple-4k + unmodified s5l8960x-j72.dtb
+       8. j72_warm_charger_prep(): clears D2089 0x0010 bit 2 (INPUT_SUSPEND) + CBTL1610 0x01/0x03 (MUX_ROUTE)
+       9. kboot_boot() -> unmodified 7.4.0-orchard-apple-4k + unmodified s5l8960x-j72.dtb
   -> C* Linux (4K pages, native EL0 FP/SIMD, zero v116 runtime, 2x Cyclone SMP):
        - Unmodified apple-adbe-h4 adopts eDP direct scanout (1536x2048@60 XR24)
        - Warm initramfs: j72-ans1-prep --pmic-prep (WLED + Wi-Fi PMU reset),
@@ -137,10 +141,13 @@ keeping a known-good rollback `.deb` pinned on iOS.
    make ARCH=arm64 M=drivers/block asp.ko
    ```
 
-   This patch is gated on `/chosen/apple,aop-handoff-version` (published by
-   warm `m1n1`), so cold boots are completely unaffected. On warm boots it
-   sends `ASP_CMD_OP_POWER_DIES (0x81)` + `ASP_CMD_OPEN (0x1b)` before
-   `ASP_CMD_WRITE_UNLOCK (0x19)`, preventing the ANS1 `L2V_Search.c:78` assert.
+   This patch (upstreamed in [OrchardLinux/linux#852](https://github.com/OrchardLinux/linux/pull/852))
+   is gated on `/chosen/linux,booted-from-ios` (published by warm `m1n1`,
+   matching `OrchardLinux/linux#839`), so cold DFU boots are completely
+   unaffected. On warm boots it sends `ASP_CMD_OP_POWER_DIES (0x81)` (with its
+   13-word die-power payload written into the allocated tag's `asp_q_cmd_data()`)
+   followed by `ASP_CMD_OPEN (0x1b)` before `ASP_CMD_WRITE_UNLOCK (0x19)`,
+   preventing the ANS1 `L2V_Search.c:78` assert.
 3. Install the `7.4.0-orchard-apple-4k` module tree into
    `/lib/modules/7.4.0-orchard-apple-4k` on your Omarchy-A rootfs (alongside
    any existing `7.3.0` modules) and run `depmod -a 7.4.0-orchard-apple-4k`.
@@ -306,6 +313,35 @@ grep -H . /sys/class/power_supply/lightning/usb_type /sys/class/power_supply/lig
 # Verify clean return to retained iOS:
 sudo systemctl reboot
 ```
+
+## Benchmarks: 3×3 `startbench` (DFU vs. V197 C\*) & `#461` GPU Qualification
+
+### 1. Paired 3×3 alternating `startbench` (`results/startbench-2027-01-02/`)
+Three fresh boots per side (DFU 1 → C\* 1 → DFU 2 → C\* 2 → DFU 3 → C\* 3),
+same installed Omarchy-A rootfs, PowerVR GPU mode, lock screen, `performance`
+governor (`1392 MHz`), `uptime >= 120 s`, `< 35 °C`. Full `compare.py` output
+and all 6 raw JSON files are in
+[results/startbench-2027-01-02/compare-3x3.txt](results/startbench-2027-01-02/compare-3x3.txt):
+
+- **FP compute overhead (`fp_price`):** `0.0024%` (C\*) vs `0.0129%` (DFU) — inside DFU spread (`0.030pt`).
+- **Task-switch FP overhead:** `0.000 µs` (C\*) vs `-0.014 µs` (DFU).
+- **`fp_state_lost`:** `0` across all 6 runs (`1.63M+` rounds checked).
+- **`int_loop` / `copy` / `fp_all_cpus_speedup`:** `4.433 ns` vs `4.434 ns` · `2.493` vs `2.496 GB/s` · `1.989×` vs `1.980×`.
+- **Measured costs of A7 C\* warm boot:** `-31.1 MiB` RAM (`900.3` vs `931.4 MiB`, retained for XNU/C\* monitor), `128 GiB` (`38-bit` VA) vs `128 TiB` (`48-bit` VA), `+0.8%` `page_walk`, `+0.4%` `timer_late_p50`, `+4.4%` `fsync_p50` (`fsync_p99` unchanged at `15.28` vs `15.23 ms`).
+
+### 2. PowerVR G6430 GPU qualification (`OrchardLinux/orchard#461`)
+With `omarchy-a-dev 0.6.4.1531` (`QSG_RHI_BACKEND=vulkan`, `GSK_RENDERER=vulkan`,
+Labwc Zink) + `mesa-dev 1:27.0.0.16.233818` + `1.8 G` `zstd` zram:
+- `gpu-probe` PASS, 300-frame Wayland FIFO `vkcube` at `58.0 fps`, all 7
+  `glmark2-es2-wayland` scenes passed with `0` hangs.
+- Controlled 7-page `#461` A/B comparison tied software on Page 7 OOM endurance
+  (`18m 27s` vs `18m 38s`), saved `60 MB` idle `quickshell`+`labwc` PSS
+  (`146.2` vs `206.2 MB`), cut browser CPU time by `35%` (`5m 32s` vs `8m 31s`),
+  retired `122,886` GPU jobs with **`0` faults**, **`0` restore/pin failures**,
+  and returned cleanly to `runtime_pm_status=suspended`.
+- Upstream PRs: [OrchardLinux/linux#834](https://github.com/OrchardLinux/linux/pull/834)
+  (enable A7 `PVR_GPU_SUPPORTED` by default) and
+  [OrchardLinux/orchard#1138](https://github.com/OrchardLinux/orchard/pull/1138).
 
 ## Known limitations & remaining work
 
