@@ -1,0 +1,478 @@
+diff --git a/src/akf.c b/src/akf.c
+index 9a2cea9..793c48e 100644
+--- a/src/akf.c
++++ b/src/akf.c
+@@ -71,6 +71,7 @@ akf_dev_t *akf_init(const char *path)
+         akf->base = base + AKF_V2_OFF;
+     } else {
+         printf("akf: Unsupported compatible\n");
++        free(akf);
+         return NULL;
+     }
+ 
+@@ -109,7 +110,9 @@ bool akf_map_preloaded_fw(akf_dev_t *akf)
+     write32(akf->cpu_base + AKF_REMAP_SIZE_HI, size >> 32);
+     /* 0 = BE, 1 = LE */
+     write32(akf->cpu_base + AKF_ENDIANNESS, 1);
+-    write32(akf->cpu_base + AKF_UNK_80C, 0);
++    /* S5L8960X (A7) uses AKF_UNK_80C=0x2 for preloaded firmware remapping. */
++    if (!adt_is_compatible(adt, akf->iop_node, "iop,s5l8960x"))
++        write32(akf->cpu_base + AKF_UNK_80C, 0);
+ 
+     return true;
+ }
+diff --git a/src/ans1.c b/src/ans1.c
+index bbd249c..4e9ce75 100644
+--- a/src/ans1.c
++++ b/src/ans1.c
+@@ -14,11 +14,16 @@
+ #include "utils.h"
+ 
+ /* based on syslog of command 0x52 */
+-#define ANS1_TIMEOUT      3000000
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++#define ANS1_TIMEOUT  10000000
++#define ANS1_CMD_SIZE 512
++#else
++#define ANS1_TIMEOUT  3000000
++#define ANS1_CMD_SIZE 128
++#endif
+ #define ANS1_CMD_HDR_SIZE 0x30
+ 
+ /* Parameter of this ANS1 Client */
+-#define ANS1_CMD_SIZE     128
+ #define ANS1_NUM_TAGS     1
+ #define ANS1_MAX_IO_PAGES ((ANS1_CMD_SIZE - ANS1_CMD_HDR_SIZE) / sizeof(uint32_t))
+ 
+@@ -48,6 +53,7 @@
+ 
+ /* Allow writes to locations other than NVRAM and PANICLOG */
+ #define ANS1_CMD_OP_WRITE_UNLOCK 0x19
++#define ANS1_CMD_OP_OPEN         0x1b
+ 
+ /*
+  * Auxiliary storage
+@@ -77,6 +83,7 @@
+ #define ANS1_CMD_OP_GET_PPN_FW_VERSION 0x79
+ 
+ #define ANS1_CMD_OP_POWER_CONFIG 0x80
++#define ANS1_CMD_OP_POWER_DIES   0x81
+ 
+ /* Sizes from iPad Air 2 J81AP */
+ /*
+@@ -311,6 +318,7 @@ static bool ans1_exec_command(void)
+ {
+     struct rtkit_message rtk_msg;
+ 
++    dc_civac_range(cmd, ANS1_CMD_SIZE);
+     dma_wmb();
+ 
+     rtk_msg.msg = FIELD_PREP(ANS1_SQ_DB_OP, ANS1_SQ_DB_OP_RING) | FIELD_PREP(ANS1_SQ_DB_TAG, 0) |
+@@ -346,9 +354,11 @@ __attribute__((cold)) bool ans1_read_main_storage(u64 lba, void *buffer)
+     struct ans1_io *io = (struct ans1_io *)(cmd + 1);
+     io->sgl[0] = (u64)buffer >> 12;
+ 
++    dc_civac_range(buffer, SZ_4K);
+     if (!ans1_exec_command())
+         return false;
+ 
++    dc_civac_range(buffer, SZ_4K);
+     dma_rmb();
+ 
+     return true;
+@@ -413,16 +423,88 @@ __attribute__((cold)) bool ans1_init(void)
+     }
+ 
+     ans1_initialized = true;
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++    /*
++     * On A7 warm handoff after clean ANS1 firmware reload, run the exact
++     * cold-open sequence from drivers/block/asp.c (IDENTIFY 0x0 -> POWER_DIES
++     * 0x81 -> OPEN 0x1b) BEFORE any UserArea read. Probing LBA 0 prior to
++     * 0x81 + 0x1b crashes ANS1 at L2V_Search.c:78.
++     */
++    {
++        static const u32 power_dies_payload[13] = {
++            0, 0,
++            6, /* subcmd */
++            3, /* channel_mask */
++            0,
++            1, 1, 1, 1, 1, 1, 1, 1, /* dies */
++        };
++
++        memset(cmd, 0, ANS1_CMD_SIZE);
++        cmd->op = ANS1_CMD_OP_IDENTIFY;
++        if (!ans1_exec_command()) {
++            printf("ANS1: warm IDENTIFY (0x0) failed\n");
++            ans1_initialized = false;
++            goto out_shutdown;
++        }
++        dc_civac_range(cmd, ANS1_CMD_SIZE);
++        dma_rmb();
++        const struct asp_identify *id = (const struct asp_identify *)(cmd + 1);
++        printf("ANS1: IDENTIFY lba_size=%u num_lba=%u formatted=%u\n",
++               id->lba_size, id->num_lba_formatted, (unsigned)id->util_formatted);
++
++        memset(cmd, 0, ANS1_CMD_SIZE);
++        cmd->op = ANS1_CMD_OP_POWER_DIES;
++        memcpy((u8 *)cmd + ANS1_CMD_HDR_SIZE, power_dies_payload, sizeof(power_dies_payload));
++        if (!ans1_exec_command()) {
++            printf("ANS1: warm cold-open 0x81 failed\n");
++            ans1_initialized = false;
++            goto out_shutdown;
++        }
++
++        memset(cmd, 0, ANS1_CMD_SIZE);
++        cmd->op = ANS1_CMD_OP_OPEN;
++        if (!ans1_exec_command()) {
++            printf("ANS1: warm cold-open 0x1b failed\n");
++            ans1_initialized = false;
++            goto out_shutdown;
++        }
++        printf("ANS1: warm cold-open (0x0 + 0x81 + 0x1b) succeeded\n");
++
++        u8 *probe_buf = memalign(SZ_4K, SZ_4K);
++        if (!probe_buf) {
++            ans1_initialized = false;
++            goto out_shutdown;
++        }
++        if (!ans1_read_main_storage(0, probe_buf)) {
++            printf("ANS1: LBA0 read failed after 0x0 + 0x81 + 0x1b\n");
++            free(probe_buf);
++            ans1_initialized = false;
++            goto out_shutdown;
++        }
++        u16 mbr_sig = (u16)probe_buf[510] | ((u16)probe_buf[511] << 8);
++        printf("ANS1: LBA0 read OK (mbr_sig=0x%04x)\n", mbr_sig);
++        free(probe_buf);
++    }
++#endif
+     printf("ANS1: Initialized\n");
+ 
+     return true;
+ 
+ out_shutdown:
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++    rtkit_sleep_iop_only(ans1_rtkit);
++#else
+     rtkit_sleep(ans1_rtkit);
++#endif
+ out_rtkit:
+     rtkit_free(ans1_rtkit);
++    ans1_rtkit = NULL;
+ out_free_cmd:
+     free(cmd);
++    cmd = NULL;
++    free(ans1_akf);
++    ans1_akf = NULL;
++    ans1_ready = false;
+ 
+     return false;
+ }
+@@ -663,13 +745,30 @@ void ans1_shutdown(void)
+         return;
+ 
+     // For some reason rtkit_quiesce() would cause crash when startup again
++#if defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72)
++    /* On A7 (S5L8960X), AP_PWR_STATE=QUIESCED triggers a NAND FTL clog save that hangs
++     * in read-only m1n1. Sleep the IOP only (~7 ms, zero NAND writes), drain any stray
++     * I2A mailbox entries, and keep /arm-io/ans powered on (apple,always-on in J72 DTB;
++     * power-gating it breaks Bridge 10 MMIO access in post-shutdown prep and initramfs). */
++    rtkit_sleep_iop_only(ans1_rtkit);
++    {
++        u64 dummy = 0;
++        while (ans1_akf && akf_recv(ans1_akf, &dummy))
++            ;
++    }
++#else
+     rtkit_sleep(ans1_rtkit);
++#endif
+     rtkit_free(ans1_rtkit);
++    ans1_rtkit = NULL;
+     free(cmd);
++    cmd = NULL;
+     free(ans1_akf);
+-    free(cmd);
++    ans1_akf = NULL;
+ 
++#if !(defined(WARM_ENTRY) && defined(WARM_PLATFORM_J72))
+     pmgr_adt_power_disable("/arm-io/ans");
++#endif
+ 
+     ans1_initialized = false;
+     ans1_ready = false;
+diff --git a/src/rtkit.c b/src/rtkit.c
+index 7aff65f..6319ea0 100644
+--- a/src/rtkit.c
++++ b/src/rtkit.c
+@@ -93,6 +93,7 @@ enum rtkit_power_state {
+ struct rtkit_iop_ops {
+     void (*cpu_start)(struct rtkit_dev *rtk);
+     void (*cpu_stop)(struct rtkit_dev *rtk);
++    bool (*cpu_running)(struct rtkit_dev *rtk);
+     bool (*can_recv)(struct rtkit_dev *rtk);
+     bool (*recv_timeout)(struct rtkit_dev *rtk, struct rtkit_message *msg, u32 delay_usec);
+     void (*init_fini)(struct rtkit_dev *rtk);
+@@ -127,6 +128,7 @@ struct rtkit_dev {
+     u32 syslog_cnt, syslog_size;
+ 
+     bool crashed;
++    bool skip_ap_power_on;
+ };
+ 
+ struct syslog_log {
+@@ -162,6 +164,11 @@ static void rtkit_asc_cpu_stop(struct rtkit_dev *rtk)
+     asc_cpu_stop((asc_dev_t *)rtk->mbox);
+ }
+ 
++static bool rtkit_asc_cpu_running(struct rtkit_dev *rtk)
++{
++    return asc_cpu_running((asc_dev_t *)rtk->mbox);
++}
++
+ static bool rtkit_asc_can_recv(struct rtkit_dev *rtk)
+ {
+     return asc_can_recv((asc_dev_t *)rtk->mbox);
+@@ -219,6 +226,7 @@ static void rtkit_asc_init_fini(struct rtkit_dev *rtk)
+ static const struct rtkit_iop_ops __rtkit_asc_iop_ops = {
+     .cpu_start = rtkit_asc_cpu_start,
+     .cpu_stop = rtkit_asc_cpu_stop,
++    .cpu_running = rtkit_asc_cpu_running,
+     .can_recv = rtkit_asc_can_recv,
+     .recv_timeout = rtkit_asc_recv_timeout,
+     .init_fini = rtkit_asc_init_fini,
+@@ -238,6 +246,11 @@ static void rtkit_akf_cpu_stop(struct rtkit_dev *rtk)
+     akf_cpu_stop((akf_dev_t *)rtk->mbox);
+ }
+ 
++static bool rtkit_akf_cpu_running(struct rtkit_dev *rtk)
++{
++    return akf_cpu_running((akf_dev_t *)rtk->mbox);
++}
++
+ static bool rtkit_akf_can_recv(struct rtkit_dev *rtk)
+ {
+     return akf_can_recv((akf_dev_t *)rtk->mbox);
+@@ -287,6 +300,7 @@ static bool rtkit_akf_recv_timeout(struct rtkit_dev *rtk, struct rtkit_message *
+ static const struct rtkit_iop_ops __rtkit_akf_iop_ops = {
+     .cpu_start = rtkit_akf_cpu_start,
+     .cpu_stop = rtkit_akf_cpu_stop,
++    .cpu_running = rtkit_akf_cpu_running,
+     .can_recv = rtkit_akf_can_recv,
+     .recv_timeout = rtkit_akf_recv_timeout,
+     .send = rtkit_akf_send,
+@@ -418,14 +432,13 @@ bool rtkit_unmap(rtkit_dev_t *rtk, u64 dva, size_t sz)
+ 
+ bool rtkit_alloc_buffer(rtkit_dev_t *rtk, struct rtkit_buffer *bfr, size_t sz)
+ {
++    sz = ALIGN_UP(sz, 16384);
+     bfr->bfr = memalign(SZ_16K, sz);
+     if (!bfr->bfr) {
+         rtkit_printf("unable to allocate %zu buffer\n", sz);
+         return false;
+     }
+ 
+-    sz = ALIGN_UP(sz, 16384);
+-
+     bfr->sz = sz;
+     if (!rtkit_map(rtk, bfr->bfr, sz, &bfr->dva))
+         goto error;
+@@ -447,8 +460,11 @@ bool rtkit_free_buffer(rtkit_dev_t *rtk, struct rtkit_buffer *bfr)
+         return false;
+ 
+     free(bfr->bfr);
++    bfr->bfr = NULL;
++    bfr->dva = 0;
++    bfr->sz = 0;
+ 
+-    return false;
++    return true;
+ }
+ 
+ static bool rtkit_handle_buffer_request(rtkit_dev_t *rtk, struct rtkit_message *msg,
+@@ -658,6 +674,11 @@ bool rtkit_start_ep(rtkit_dev_t *rtk, u8 ep)
+     return true;
+ }
+ 
++void rtkit_set_skip_ap_power_on(rtkit_dev_t *rtk, bool skip)
++{
++    rtk->skip_ap_power_on = skip;
++}
++
+ bool rtkit_boot(rtkit_dev_t *rtk)
+ {
+     struct rtkit_message msg;
+@@ -814,7 +835,10 @@ bool rtkit_boot(rtkit_dev_t *rtk)
+     if (has_oslog && !rtkit_start_ep(rtk, RTKIT_EP_OSLOG))
+         return false;
+ 
+-    while (rtk->iop_power != RTKIT_POWER_ON) {
++    u64 timeout = timeout_calculate(5000000);
++    while (!timeout_expired(timeout)) {
++        if (rtk->iop_power == RTKIT_POWER_ON)
++            break;
+         struct rtkit_message rtk_msg;
+         bool handled = false;
+         int ret = rtkit_recv(rtk, &rtk_msg);
+@@ -831,6 +855,15 @@ bool rtkit_boot(rtkit_dev_t *rtk)
+                              rtk_msg.ep, rtk_msg.msg);
+         }
+     }
++    if (rtk->iop_power != RTKIT_POWER_ON) {
++        rtkit_printf("IOP boot power-on acknowledgement timed out\n");
++        return false;
++    }
++
++    if (rtk->skip_ap_power_on) {
++        rtk->ap_power = RTKIT_POWER_ON;
++        return true;
++    }
+ 
+     /* this enables syslog */
+     msg.msg =
+@@ -859,10 +892,14 @@ static bool rtkit_switch_power_state(rtkit_dev_t *rtk, enum rtkit_power_state ta
+         rtkit_printf("unable to send shutdown message\n");
+         return false;
+     }
++    rtk->ap_power = 0xff;
+ 
+-    while (rtk->ap_power != RTKIT_POWER_QUIESCED) {
++    u64 timeout = timeout_calculate(2000000);
++    while (!timeout_expired(timeout)) {
+         /* Workaround for iOS 10 RTKit acknowledging AP power state 0x0 during sleep */
+-        if (rtk->protocol_ver < 11 && rtk->ap_power == RTKIT_POWER_OFF)
++        if (rtk->protocol_ver > 0 && rtk->protocol_ver < 11 && rtk->ap_power == RTKIT_POWER_OFF)
++            break;
++        if (rtk->ap_power == RTKIT_POWER_QUIESCED)
+             break;
+ 
+         struct rtkit_message rtk_msg;
+@@ -883,14 +920,24 @@ static bool rtkit_switch_power_state(rtkit_dev_t *rtk, enum rtkit_power_state ta
+             return false;
+         }
+     }
++    if (rtk->ap_power != RTKIT_POWER_QUIESCED &&
++        !(rtk->protocol_ver > 0 && rtk->protocol_ver < 11 && rtk->ap_power == RTKIT_POWER_OFF)) {
++        rtkit_printf("AP power quiesce acknowledgement timed out (ap_power=%#x)\n",
++                     rtk->ap_power);
++        return false;
++    }
+ 
+     msg.msg = FIELD_PREP(MGMT_TYPE, MGMT_MSG_IOP_PWR_STATE) | FIELD_PREP(MGMT_PWR_STATE, target);
+     if (!rtk->iop_ops->send(rtk, &msg)) {
+         rtkit_printf("unable to send shutdown message\n");
+         return false;
+     }
++    rtk->iop_power = 0xff;
+ 
+-    while (rtk->iop_power != target) {
++    timeout = timeout_calculate(2000000);
++    while (!timeout_expired(timeout)) {
++        if (rtk->iop_power == target)
++            break;
+         struct rtkit_message rtk_msg;
+         int ret = rtkit_recv(rtk, &rtk_msg);
+         bool handled = false;
+@@ -909,6 +956,11 @@ static bool rtkit_switch_power_state(rtkit_dev_t *rtk, enum rtkit_power_state ta
+             return false;
+         }
+     }
++    if (rtk->iop_power != target) {
++        rtkit_printf("IOP power acknowledgement timed out (iop_power=%#x)\n",
++                     rtk->iop_power);
++        return false;
++    }
+ 
+     return true;
+ }
+@@ -920,12 +972,73 @@ bool rtkit_quiesce(rtkit_dev_t *rtk)
+ 
+ bool rtkit_sleep(rtkit_dev_t *rtk)
+ {
+-    int ret = rtkit_switch_power_state(rtk, RTKIT_POWER_SLEEP);
+-    if (ret < 0)
+-        return ret;
++    if (!rtkit_switch_power_state(rtk, RTKIT_POWER_SLEEP))
++        return false;
+ 
+     rtk->iop_ops->cpu_stop(rtk);
+-    return 0;
++    if (rtk->iop_ops->cpu_running) {
++        udelay(10000);
++        if (rtk->iop_ops->cpu_running(rtk)) {
++            rtkit_printf("IOP CPU still running after sleep stop request\n");
++            return false;
++        }
++    }
++    return true;
++}
++
++bool rtkit_sleep_iop_only(rtkit_dev_t *rtk)
++{
++    struct rtkit_message msg;
++
++    if (rtk->crashed)
++        return false;
++
++    msg.msg = FIELD_PREP(MGMT_TYPE, MGMT_MSG_IOP_PWR_STATE) |
++              FIELD_PREP(MGMT_PWR_STATE, RTKIT_POWER_SLEEP);
++    msg.ep = RTKIT_EP_MGMT;
++    if (!rtk->iop_ops->send(rtk, &msg)) {
++        rtkit_printf("unable to send IOP sleep message\n");
++        return false;
++    }
++    rtk->iop_power = 0xff;
++
++    u64 timeout = timeout_calculate(2000000);
++    while (!timeout_expired(timeout)) {
++        if (rtk->iop_power == RTKIT_POWER_SLEEP)
++            break;
++        struct rtkit_message rtk_msg;
++        int ret = rtkit_recv(rtk, &rtk_msg);
++        bool handled = false;
++
++        if (ret > 0) {
++            if (rtk->init_app_handler)
++                handled = rtk->init_app_handler(rtk, &rtk_msg);
++
++            if (!handled)
++                rtkit_printf(
++                    "unexpected message to non-system endpoint 0x%02x during IOP sleep: %lx\n",
++                    rtk_msg.ep, rtk_msg.msg);
++            continue;
++        } else if (ret < 0) {
++            rtkit_printf("IOP died during IOP-only sleep\n");
++            return false;
++        }
++    }
++    if (rtk->iop_power != RTKIT_POWER_SLEEP) {
++        rtkit_printf("IOP-only sleep acknowledgement timed out (iop_power=%#x)\n",
++                     rtk->iop_power);
++        return false;
++    }
++
++    rtk->iop_ops->cpu_stop(rtk);
++    if (rtk->iop_ops->cpu_running) {
++        udelay(10000);
++        if (rtk->iop_ops->cpu_running(rtk)) {
++            rtkit_printf("IOP CPU still running after IOP-only sleep stop request\n");
++            return false;
++        }
++    }
++    return true;
+ }
+ 
+ #if defined(WARM_ENTRY) && defined(WARM_PLATFORM_N102)
+diff --git a/src/rtkit.h b/src/rtkit.h
+index cb76427..2858ea5 100644
+--- a/src/rtkit.h
++++ b/src/rtkit.h
+@@ -37,6 +37,8 @@ rtkit_dev_t *rtkit_init(const char *name, const struct rtkit_iop_ops *iop_ops, v
+                         bool (*init_app_handler)(rtkit_dev_t *rtk, struct rtkit_message *msg));
+ bool rtkit_quiesce(rtkit_dev_t *rtk);
+ bool rtkit_sleep(rtkit_dev_t *rtk);
++bool rtkit_sleep_iop_only(rtkit_dev_t *rtk);
++void rtkit_set_skip_ap_power_on(rtkit_dev_t *rtk, bool skip);
+ #if defined(WARM_ENTRY) && defined(WARM_PLATFORM_N102)
+ int rtkit_adopted_sleep(rtkit_dev_t *rtk, u32 timeout_usec, u32 info[3]);
+ #endif

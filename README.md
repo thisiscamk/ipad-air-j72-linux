@@ -4,24 +4,32 @@ Experimental Orchard/Omarchy-A support for **iPad4,2 / J72AP / Apple A7**.
 Current as of **2 January 2027**. The installed desktop runs from internal
 storage; retained iOS 12.5.7 remains bootable as a charging fallback.
 
-## Latest milestone: Cable-free warm `m1n1` + `CONFIG_ARM64_CSTAR` autoboot (`V197`, Issue #994, 2 Jan 2027)
+## Latest milestone: Native `XBOOTLDR` (`p2`) BLS cable-free warm `m1n1` + `CONFIG_ARM64_CSTAR` boot (`V200`, Issue #994, 2 Jan 2027)
 
 The warm-boot path runs on **upstream merged warm `m1n1` + `CONFIG_ARM64_CSTAR`**
-(`7.4.0-orchard-apple-4k`, **V197 / `0.5.244`**), booting **completely on-device
-from retained iOS 12.5.7 with zero host proxy and no DFU**:
+(`7.4.0-orchard-apple-4k`, **V200 / `0.5.247`**), booting **completely on-device
+from retained iOS 12.5.7 with zero host proxy, no DFU, and zero Linux kernel or
+initramfs packed inside the iOS app**:
 
-- **Cable-free Stage 4 on-device autoboot (`V197 / 0.5.244`):** Packs the
-  `12.01 MiB` asset (warm `m1n1` + unmodified C\* `s5l8960x-j72.dtb` + C\*
-  `Image.gz` + warm Omarchy initramfs) inside the 16 MiB staged handoff window.
-  Warm `m1n1` (`WARM_AUTOBOOT=3`) offers a 3 s optional USB debug proxy window,
-  then runs `j72_cstar_autoboot()` completely on-device in **2.8 s** (C\*
-  placement plan, gzip kernel unpack, CPU1 WFE spin-table wake, `kboot_prepare_dt`
-  + `kboot_cstar_k2_finalize`, `cpufreq_init`, J72 eDP/ADBE bring-up,
-  WatchTower sleep-hook page `0x803bab014` restore + SHA-256 verification,
-  `j72_warm_charger_prep()`, and `kboot_boot` — `43.9 s` from `Boot Omarchy`
-  arm to live Omarchy-A). `BootOmarchy.app` auto-retries `0.5 s × 20` on
-  startup (`"Waiting for root worker…"`) right after Amethyst, and
-  `boot-omarchy-worker` auto-clears stale export files for repeatable launches.
+- **Native `XBOOTLDR` (`p2`) BLS boot (`V200 / 0.5.247`):** Stages only
+  **`1.86 MiB`** in `BootOmarchy.app` (`658 KiB` `.deb`, down **84.5%** from
+  V197's `12.01 MiB` packed-RAM asset: warm `m1n1` + `392 KiB` clean ANS1
+  firmware trailer, with zero kernel or initramfs inside iOS). After the 3 s
+  optional USB debug proxy window (`WARM_AUTOBOOT=3`), `j72_cstar_autoboot()`
+  reloads clean ANS1 firmware (preserving the live 208-byte `STKG` TLV), runs
+  `IDENTIFY (0x0) -> POWER_DIES (0x81) -> OPEN (0x1b)` unconditionally before
+  any UserArea read, reads `/boot/loader/entries/omarchy-a-j72-cstar-7.4.0.conf`
+  (`orchard-entry ios default`) and loads `linux`, `initrd`, `s5l8960x-j72.dtb`,
+  and `options` directly from `/dev/asp0n1p2` (`XBOOTLDR`) via `m1n1`'s native
+  Rust GPT/FAT32 BLS loader (`~7.3 s`), sleeps ANS1 via `rtkit_sleep_iop_only()`
+  (`OrchardLinux/m1n1#75`) while keeping the `apple,always-on` `/arm-io/ans`
+  power domain active for Bridge 10, re-stages clean cold ANS1 firmware, wakes
+  CPU1, brings up eDP/ADBE + charger prep, restores the XNU sleep-hook page,
+  and calls `kboot_boot()` (`+7.7 s` to Linux `switch_root`). Future kernel and
+  initramfs upgrades only update `/boot` — no iOS `.deb` rebuild required — and
+  DFU's `7.3.0-rc1` BLS entry coexists untouched. `BootOmarchy.app` auto-retries
+  `0.5 s × 20` on startup (`"Waiting for root worker…"`) right after Amethyst,
+  and `boot-omarchy-worker` auto-clears stale export files for repeatable launches.
 - **Native warm-boot charging (`j72_warm_charger_prep()` in V197):** Clears
   iOS-inherited `D2089` PMIC (`i2c0`, `0x3c`) reg `0x0010` bit 2 (`0x04`,
   `INPUT_SUSPEND`, leaving bit 0 standby untouched) and `CBTL1610` Tristar

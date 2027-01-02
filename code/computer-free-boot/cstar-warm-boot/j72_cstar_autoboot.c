@@ -46,6 +46,37 @@ static const char j72_cstar_bootargs_suffix[] = " rootfstype=ext4 rw";
 static const u8 initramfs_tag[14] = {
     'm', '1', 'n', '1', '_', 'i', 'n', 'i', 't', 'r', 'a', 'm', 'f', 's',
 };
+static const u8 j72_ans1_fw_tag[12] = {
+    'j', '7', '2', '_', 'a', 'n', 's', '1', '_', 'f', 'w', '\0',
+};
+
+struct j72_bls_entry_sizes {
+    size_t kernel;
+    size_t initrd;
+    size_t devicetree;
+    size_t head;
+};
+
+struct j72_bls_dest {
+    void *ptr;
+    size_t cap;
+};
+
+struct j72_bls_files {
+    void *kernel;
+    size_t kernel_size;
+    void *initrd;
+    size_t initrd_size;
+    void *devicetree;
+    size_t devicetree_size;
+    char *options;
+};
+
+int rust_boot_entry_pick(const char *devicetree, char *id, size_t cap);
+int rust_boot_entry_probe(const char *id, const char *devicetree, u8 *head, size_t head_cap,
+                          struct j72_bls_entry_sizes *sizes);
+int rust_boot_entry_load_into(const char *id, const char *devicetree,
+                              const struct j72_bls_dest *dests, struct j72_bls_files *files);
 
 extern struct cstar_plan_report cstar_plan_report;
 
@@ -790,9 +821,316 @@ static int j72_restore_post_smp_sites(const struct j72_entry_header *rec)
     return 0;
 }
 
+static int peek_kernel_header_any(const u8 *head, size_t len, bool *is_gz,
+                                  struct kernel_header *hdr)
+{
+    *is_gz = (len >= 2 && head[0] == 0x1f && head[1] == 0x8b);
+    if (!*is_gz) {
+        if (len < sizeof(*hdr)) {
+            printf("J72-AUTO: uncompressed kernel header too short (%zu)\n", len);
+            return -1;
+        }
+        memcpy(hdr, head, sizeof(*hdr));
+        if (hdr->magic != ARM64_MAGIC || hdr->text_offset != 0 || !hdr->image_size) {
+            printf("J72-AUTO: bad ARM64 kernel header magic=%#x text_off=%#lx image_size=%#lx\n",
+                   hdr->magic, hdr->text_offset, hdr->image_size);
+            return -1;
+        }
+        return 0;
+    }
+    return peek_gz_kernel_header(head, len, hdr);
+}
+
+static bool locate_staged_ans1_fw(const struct j72_entry_header *rec,
+                                  const u8 **fw_out, size_t *len_out)
+{
+    const u8 *base = (const u8 *)_base;
+    const u8 *p = (const u8 *)_payload_start;
+    size_t loader_bytes = (size_t)(p - base);
+
+    if (!rec || rec->asset_bytes <= loader_bytes + 16U)
+        return false;
+    const u8 *end = base + rec->asset_bytes;
+
+    for (const u8 *scan = p; scan + 16U <= end; scan += 4) {
+        if (scan[0] != 'j' || scan[1] != '7')
+            continue;
+        if (memcmp(scan, j72_ans1_fw_tag, sizeof(j72_ans1_fw_tag)) != 0)
+            continue;
+        u32 fw_len = get_le32(scan + sizeof(j72_ans1_fw_tag));
+        if (fw_len >= 0x4b000U && fw_len <= 0x100000U &&
+            (size_t)(end - (scan + 16U)) == (size_t)fw_len) {
+            *fw_out = scan + 16U;
+            *len_out = fw_len;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Restore the 8 Bridge 10 fabric registers cleared by iOS S2R and reload
+ * clean ANS1 cold-boot firmware into 0x83f800000 (8 MiB), preserving the
+ * live 208-byte per-device STKG TLV at +0x4a000 and zeroing .bss. */
+static int j72_ans1_prep_from_buf(const u8 *fw, size_t fw_len)
+{
+    static const struct {
+        u64 pa;
+        u32 val;
+    } bridge10_writes[] = {
+        { 0x208000014ULL, 0x80010004U },
+        { 0x208001000ULL, 0xc00f000fU },
+        { 0x208020008ULL, 0x00000909U },
+        { 0x20802000cULL, 0x00000909U },
+        { 0x208030008ULL, 0x00000505U },
+        { 0x20803000cULL, 0x00000505U },
+        { 0x208031008ULL, 0x00000505U },
+        { 0x20803100cULL, 0x00000505U },
+    };
+    const u64 ans_pa = 0x83f800000ULL;
+    const size_t ans_len = 0x800000UL;
+    const size_t text_sz = 0x4a000UL;
+    const size_t tlv_sz = 0xd0UL;
+
+    if (!fw || fw_len < text_sz + tlv_sz || fw_len > ans_len) {
+        printf("J72-AUTO: invalid staged ANS1 firmware length %zu\n", fw_len);
+        return -1;
+    }
+
+    for (size_t i = 0; i < ARRAY_SIZE(bridge10_writes); i++)
+        write32(bridge10_writes[i].pa, bridge10_writes[i].val);
+    sysop("dsb sy");
+
+    u8 *ram = (u8 *)(uintptr_t)ans_pa;
+    dc_civac_range(ram + text_sz, tlv_sz);
+    u32 saved_tlv[0xd0 / 4];
+    memcpy(saved_tlv, ram + text_sz, tlv_sz);
+    if (saved_tlv[0] != 0x53544b47U) {
+        printf("J72-AUTO: ANS1 live TLV magic=%#x != STKG; aborting\n", saved_tlv[0]);
+        return -1;
+    }
+
+    memcpy(ram, fw, text_sz);
+    memcpy(ram + text_sz, saved_tlv, tlv_sz);
+    if (fw_len > text_sz + tlv_sz)
+        memcpy(ram + text_sz + tlv_sz, fw + text_sz + tlv_sz, fw_len - (text_sz + tlv_sz));
+    if (ans_len > fw_len)
+        memset(ram + fw_len, 0, ans_len - fw_len);
+    dc_civac_range(ram, ans_len);
+    sysop("dsb sy");
+    printf("J72-AUTO: ANS1 cold prep OK (fw=%zu stkg=%#x)\n", fw_len, saved_tlv[0]);
+    return 0;
+}
+
+static int j72_cstar_finish_boot(const struct j72_entry_header *rec, bool is_gz,
+                                 u64 expected_image_size, size_t kernel_file_len,
+                                 size_t initrd_len, const char *cmdline)
+{
+    u64 kernel_pa = cstar_plan_report.region[CSTAR_R_KERNEL][0];
+    u64 kernel_cap = cstar_plan_report.region[CSTAR_R_KERNEL][1];
+    u64 initrd_pa = cstar_plan_report.region[CSTAR_R_INITRD][0];
+    u64 fdt_pa = cstar_plan_report.region[CSTAR_R_FDT][0];
+    u64 bitmap_pa = cstar_plan_report.region[CSTAR_R_BITMAP][0];
+    u64 gz_pa = cstar_plan_report.region[CSTAR_R_GZ][0];
+    u64 dtb_pa = cstar_plan_report.region[CSTAR_R_DTB][0];
+
+    /* 1. Copy keep bitmap and verify readback */
+    memcpy((void *)(uintptr_t)bitmap_pa, (const void *)(uintptr_t)cstar_plan_report.bitmap_pa,
+           cstar_plan_report.bitmap_len);
+    if (memcmp((const void *)(uintptr_t)bitmap_pa,
+               (const void *)(uintptr_t)cstar_plan_report.bitmap_pa,
+               cstar_plan_report.bitmap_len) != 0) {
+        printf("J72-AUTO: keep bitmap readback mismatch\n");
+        return -1;
+    }
+
+    /* 2. Decompress kernel if gzip, verify ARM64 header, flush I/D cache */
+    u64 image_len = kernel_file_len;
+    if (is_gz) {
+        unsigned int dest_len = (unsigned int)kernel_cap;
+        unsigned int src_len = (unsigned int)kernel_file_len;
+        int tinf_rc = tinf_gzip_uncompress((void *)(uintptr_t)kernel_pa, &dest_len,
+                                           (const void *)(uintptr_t)gz_pa, &src_len);
+        if (tinf_rc != TINF_OK) {
+            printf("J72-AUTO: kernel gzip decompress failed (%d)\n", tinf_rc);
+            return -1;
+        }
+        image_len = dest_len;
+    }
+    const struct kernel_header *live = (const struct kernel_header *)(uintptr_t)kernel_pa;
+    if (image_len < sizeof(*live) || live->magic != ARM64_MAGIC || live->text_offset != 0 ||
+        live->image_size != expected_image_size || live->image_size < image_len) {
+        printf("J72-AUTO: unpacked kernel header mismatch\n");
+        return -1;
+    }
+    dc_cvau_range((void *)(uintptr_t)kernel_pa, image_len);
+    ic_ivau_range((void *)(uintptr_t)kernel_pa, image_len);
+    printf("J72-AUTO: kernel ready %lu bytes at %#lx\n", image_len, kernel_pa);
+
+    /* 3. Set /chosen bootargs + warm markers + initrd */
+    if (kboot_set_chosen("bootargs", cmdline) < 0 ||
+        kboot_set_chosen("linux,booted-from-kexec", "") < 0 ||
+        kboot_set_chosen("linux,booted-from-ios", "") < 0) {
+        printf("J72-AUTO: kboot_set_chosen failed\n");
+        return -1;
+    }
+    if (initrd_len)
+        kboot_set_initrd((void *)(uintptr_t)initrd_pa, initrd_len);
+
+    /* 4. Wake CPU1 via WFE spin-table mode BEFORE kboot_prepare_dt & hook restore */
+    if (!wdt_j72_arm_checked(60))
+        return -1;
+    smp_set_wfe_mode(true);
+    smp_start_secondaries();
+    if (!smp_is_alive(1)) {
+        printf("J72-AUTO: CPU1 did not check in to spin_table[1]\n");
+        return -1;
+    }
+    printf("J72-AUTO: CPU1 alive in spin_table[1]\n");
+
+    /* 5. Prepare and finalize C* K2 FDT */
+    if (kboot_prepare_dt((void *)(uintptr_t)dtb_pa) != 0) {
+        printf("J72-AUTO: kboot_prepare_dt failed\n");
+        return -1;
+    }
+    u64 k2_rc = kboot_cstar_k2_finalize(fdt_pa, J72_FDT_MAX, bitmap_pa,
+                                        cstar_plan_report.bitmap_len);
+    if (k2_rc != 0) {
+        printf("J72-AUTO: kboot_cstar_k2_finalize failed (%lu)\n", k2_rc);
+        return -1;
+    }
+    if (get_be32((const u8 *)(uintptr_t)fdt_pa) != FDT_MAGIC_BE ||
+        get_be32((const u8 *)(uintptr_t)fdt_pa + 4) != (u32)J72_FDT_MAX) {
+        printf("J72-AUTO: finalized FDT header invalid\n");
+        return -1;
+    }
+
+    /* 6. Init cpufreq, J72 eDP/ADBE display, and warm PMIC/Tristar charger state */
+    if (!wdt_j72_arm_checked(60))
+        return -1;
+    cpufreq_init();
+    if (j72_warm_display_init() < 0)
+        return -1;
+    j72_warm_charger_prep();
+
+    /* 7. Restore post-SMP XNU sites AFTER CPU1 is awake so WatchTower stays happy */
+    if (j72_restore_post_smp_sites(rec) < 0)
+        return -1;
+
+    /* 8. Fresh 60s safety watchdog into Linux boot */
+    if (!wdt_j72_arm_checked(60))
+        return -1;
+
+    printf("J72-AUTO: handing off to C* Linux kernel=%#lx fdt=%#lx\n", kernel_pa, fdt_pa);
+    return kboot_boot((void *)(uintptr_t)kernel_pa);
+}
+
+static int j72_cstar_bls_autoboot(const struct j72_entry_header *rec,
+                                  const u8 *ans1_fw, size_t ans1_len)
+{
+    static char entry_id[256];
+    static u8 probe_head[4096];
+    struct j72_bls_entry_sizes sz;
+    struct kernel_header hdr;
+    struct j72_bls_files files;
+    bool is_gz = false;
+
+    if (!wdt_j72_arm_checked(60))
+        return -1;
+
+    if (j72_ans1_prep_from_buf(ans1_fw, ans1_len) < 0)
+        return -1;
+
+    if (!main_storage_init()) {
+        printf("J72-AUTO: BLS main_storage_init failed\n");
+        return -1;
+    }
+
+    int picked = rust_boot_entry_pick(NULL, entry_id, sizeof(entry_id));
+    if (picked != 1) {
+        printf("J72-AUTO: BLS rust_boot_entry_pick returned %d\n", picked);
+        main_storage_shutdown();
+        return -1;
+    }
+    printf("J72-AUTO: BLS picked entry '%s'\n", entry_id);
+
+    memset(&sz, 0, sizeof(sz));
+    if (rust_boot_entry_probe(entry_id, NULL, probe_head, sizeof(probe_head), &sz) != 0) {
+        printf("J72-AUTO: BLS rust_boot_entry_probe failed\n");
+        main_storage_shutdown();
+        return -1;
+    }
+    if (!sz.devicetree || peek_kernel_header_any(probe_head, sz.head, &is_gz, &hdr) < 0) {
+        printf("J72-AUTO: BLS invalid kernel/dtb sizes (k=%zu i=%zu dtb=%zu)\n",
+               sz.kernel, sz.initrd, sz.devicetree);
+        main_storage_shutdown();
+        return -1;
+    }
+
+    u64 kernel_alloc_size = ALIGN_UP(hdr.image_size, CSTAR_SZ_2M);
+    u64 plan_rc = cstar_plan_only(kernel_alloc_size, sz.initrd, J72_FDT_MAX,
+                                  is_gz ? sz.kernel : 0, sz.devicetree, J72_SEARCH_BASE);
+    if (plan_rc != 0 || cstar_plan_report.status != 0 ||
+        !plan_regions_safe(rec, &cstar_plan_report)) {
+        printf("J72-AUTO: BLS cstar_plan_only failed rc=%lu status=%lu\n",
+               plan_rc, cstar_plan_report.status);
+        main_storage_shutdown();
+        return -1;
+    }
+
+    int kernel_region = is_gz ? CSTAR_R_GZ : CSTAR_R_KERNEL;
+    struct j72_bls_dest dests[3] = {
+        { (void *)(uintptr_t)cstar_plan_report.region[kernel_region][0],
+          (size_t)cstar_plan_report.region[kernel_region][1] },
+        { (void *)(uintptr_t)cstar_plan_report.region[CSTAR_R_INITRD][0],
+          (size_t)cstar_plan_report.region[CSTAR_R_INITRD][1] },
+        { (void *)(uintptr_t)cstar_plan_report.region[CSTAR_R_DTB][0],
+          (size_t)cstar_plan_report.region[CSTAR_R_DTB][1] },
+    };
+
+    if (!wdt_j72_arm_checked(60)) {
+        main_storage_shutdown();
+        return -1;
+    }
+
+    memset(&files, 0, sizeof(files));
+    u64 t0 = get_ticks();
+    int load_rc = rust_boot_entry_load_into(entry_id, NULL, dests, &files);
+    u64 load_ms = ticks_to_msecs(get_ticks() - t0);
+
+    /* Park ANS1 cleanly via IOP-only sleep (~7 ms, zero NAND writes). */
+    main_storage_shutdown();
+
+    if (load_rc < 0 || files.kernel_size != sz.kernel || files.initrd_size != sz.initrd ||
+        files.devicetree_size != sz.devicetree || !files.options || !files.options[0]) {
+        printf("J72-AUTO: BLS load failed rc=%d (k=%zu/%zu i=%zu/%zu dtb=%zu/%zu)\n",
+               load_rc, files.kernel_size, sz.kernel, files.initrd_size, sz.initrd,
+               files.devicetree_size, sz.devicetree);
+        return -1;
+    }
+
+    size_t opt_len = strlen(files.options);
+    if (opt_len >= sizeof(j72_autoboot_cmdline)) {
+        printf("J72-AUTO: BLS options too long (%zu)\n", opt_len);
+        return -1;
+    }
+    memcpy(j72_autoboot_cmdline, files.options, opt_len + 1);
+    printf("J72-AUTO: BLS loaded k=%zu i=%zu dtb=%zu in %lu ms\n",
+           sz.kernel, sz.initrd, sz.devicetree, load_ms);
+
+    /* Re-stage clean cold ANS1 firmware while ANS1 CPU is stopped & powered off,
+     * clearing the 0xcafe4b0b sleep marker so Linux boots ANS1 cold cleanly. */
+    if (j72_ans1_prep_from_buf(ans1_fw, ans1_len) < 0)
+        return -1;
+
+    return j72_cstar_finish_boot(rec, is_gz, hdr.image_size, sz.kernel, sz.initrd,
+                                 j72_autoboot_cmdline);
+}
+
 int j72_cstar_autoboot(void)
 {
     const struct j72_entry_header *rec = j72_entry_current();
+    const u8 *ans1_fw = NULL;
+    size_t ans1_len = 0;
     struct j72_staged_payload pay;
 
     if (!rec) {
@@ -800,6 +1138,14 @@ int j72_cstar_autoboot(void)
         return -1;
     }
 
+    /* Native XBOOTLDR BLS path when staged asset carries j72_ans1_fw trailer. */
+    if (locate_staged_ans1_fw(rec, &ans1_fw, &ans1_len)) {
+        printf("J72-AUTO: staged ANS1 fw found (%zu B); using native XBOOTLDR BLS path\n",
+               ans1_len);
+        return j72_cstar_bls_autoboot(rec, ans1_fw, ans1_len);
+    }
+
+    /* Fallback: V196/V197 packed-RAM staged asset path. */
     if (locate_staged_payload(rec, &pay) < 0)
         return -1;
 
@@ -824,103 +1170,14 @@ int j72_cstar_autoboot(void)
     if (!plan_regions_safe(rec, &cstar_plan_report))
         return -1;
 
-    u64 kernel_pa = cstar_plan_report.region[CSTAR_R_KERNEL][0];
-    u64 kernel_cap = cstar_plan_report.region[CSTAR_R_KERNEL][1];
-    u64 initrd_pa = cstar_plan_report.region[CSTAR_R_INITRD][0];
-    u64 fdt_pa = cstar_plan_report.region[CSTAR_R_FDT][0];
-    u64 bitmap_pa = cstar_plan_report.region[CSTAR_R_BITMAP][0];
-    u64 gz_pa = cstar_plan_report.region[CSTAR_R_GZ][0];
-    u64 dtb_pa = cstar_plan_report.region[CSTAR_R_DTB][0];
+    memcpy((void *)(uintptr_t)cstar_plan_report.region[CSTAR_R_DTB][0], pay.dtb, pay.dtb_len);
+    memcpy((void *)(uintptr_t)cstar_plan_report.region[CSTAR_R_INITRD][0], pay.initrd,
+           pay.initrd_len);
+    memcpy((void *)(uintptr_t)cstar_plan_report.region[CSTAR_R_GZ][0], pay.kernel_gz,
+           pay.kernel_gz_len);
 
-    /* 1. Copy keep bitmap and verify readback */
-    memcpy((void *)(uintptr_t)bitmap_pa, (const void *)(uintptr_t)cstar_plan_report.bitmap_pa,
-           cstar_plan_report.bitmap_len);
-    if (memcmp((const void *)(uintptr_t)bitmap_pa,
-               (const void *)(uintptr_t)cstar_plan_report.bitmap_pa,
-               cstar_plan_report.bitmap_len) != 0) {
-        printf("J72-AUTO: keep bitmap readback mismatch\n");
-        return -1;
-    }
-
-    /* 2. Copy DTB, initrd, and compressed kernel into planned regions */
-    memcpy((void *)(uintptr_t)dtb_pa, pay.dtb, pay.dtb_len);
-    memcpy((void *)(uintptr_t)initrd_pa, pay.initrd, pay.initrd_len);
-    memcpy((void *)(uintptr_t)gz_pa, pay.kernel_gz, pay.kernel_gz_len);
-
-    /* 3. Decompress kernel into planned 2 MiB-aligned kernel_pa */
-    unsigned int dest_len = (unsigned int)kernel_cap;
-    unsigned int src_len = (unsigned int)pay.kernel_gz_len;
-    int tinf_rc = tinf_gzip_uncompress((void *)(uintptr_t)kernel_pa, &dest_len,
-                                       (const void *)(uintptr_t)gz_pa, &src_len);
-    if (tinf_rc != TINF_OK) {
-        printf("J72-AUTO: kernel gzip decompress failed (%d)\n", tinf_rc);
-        return -1;
-    }
-    const struct kernel_header *live = (const struct kernel_header *)(uintptr_t)kernel_pa;
-    if (dest_len < sizeof(*live) || live->magic != ARM64_MAGIC || live->text_offset != 0 ||
-        live->image_size != pay.image_size || live->image_size < dest_len) {
-        printf("J72-AUTO: unpacked kernel header mismatch\n");
-        return -1;
-    }
-    dc_cvau_range((void *)(uintptr_t)kernel_pa, dest_len);
-    ic_ivau_range((void *)(uintptr_t)kernel_pa, dest_len);
-    printf("J72-AUTO: kernel unpacked %u bytes at %#lx\n", dest_len, kernel_pa);
-
-    /* 4. Set /chosen bootargs + warm markers + initrd */
-    if (kboot_set_chosen("bootargs", j72_autoboot_cmdline) < 0 ||
-        kboot_set_chosen("linux,booted-from-kexec", "") < 0 ||
-        kboot_set_chosen("linux,booted-from-ios", "") < 0) {
-        printf("J72-AUTO: kboot_set_chosen failed\n");
-        return -1;
-    }
-    kboot_set_initrd((void *)(uintptr_t)initrd_pa, pay.initrd_len);
-
-    /* 5. Wake CPU1 via WFE spin-table mode BEFORE kboot_prepare_dt & hook restore */
-    if (!wdt_j72_arm_checked(60))
-        return -1;
-    smp_set_wfe_mode(true);
-    smp_start_secondaries();
-    if (!smp_is_alive(1)) {
-        printf("J72-AUTO: CPU1 did not check in to spin_table[1]\n");
-        return -1;
-    }
-    printf("J72-AUTO: CPU1 alive in spin_table[1]\n");
-
-    /* 6. Prepare and finalize C* K2 FDT */
-    if (kboot_prepare_dt((void *)(uintptr_t)dtb_pa) != 0) {
-        printf("J72-AUTO: kboot_prepare_dt failed\n");
-        return -1;
-    }
-    u64 k2_rc = kboot_cstar_k2_finalize(fdt_pa, J72_FDT_MAX, bitmap_pa,
-                                        cstar_plan_report.bitmap_len);
-    if (k2_rc != 0) {
-        printf("J72-AUTO: kboot_cstar_k2_finalize failed (%lu)\n", k2_rc);
-        return -1;
-    }
-    if (get_be32((const u8 *)(uintptr_t)fdt_pa) != FDT_MAGIC_BE ||
-        get_be32((const u8 *)(uintptr_t)fdt_pa + 4) != (u32)J72_FDT_MAX) {
-        printf("J72-AUTO: finalized FDT header invalid\n");
-        return -1;
-    }
-
-    /* 7. Init cpufreq, J72 eDP/ADBE display, and warm PMIC/Tristar charger state */
-    if (!wdt_j72_arm_checked(60))
-        return -1;
-    cpufreq_init();
-    if (j72_warm_display_init() < 0)
-        return -1;
-    j72_warm_charger_prep();
-
-    /* 8. Restore post-SMP XNU sites AFTER CPU1 is awake so WatchTower stays happy */
-    if (j72_restore_post_smp_sites(rec) < 0)
-        return -1;
-
-    /* 9. Fresh 60s safety watchdog into Linux boot */
-    if (!wdt_j72_arm_checked(60))
-        return -1;
-
-    printf("J72-AUTO: handing off to C* Linux kernel=%#lx fdt=%#lx\n", kernel_pa, fdt_pa);
-    return kboot_boot((void *)(uintptr_t)kernel_pa);
+    return j72_cstar_finish_boot(rec, true, pay.image_size, pay.kernel_gz_len, pay.initrd_len,
+                                 j72_autoboot_cmdline);
 }
 
 #else

@@ -13,18 +13,24 @@ an **iPad Air 1 Cellular (`iPad4,2` / `J72AP` / Apple A7 `S5L8960X`, iOS
 >   own measured XNU segment header for your exact iOS build (`16H81`).
 > - **Keep retained iOS bootable** as your recovery and charging fallback.
 >   Do not erase the iOS APFS partition.
-> - **Current handoff mode (`V197 / 0.5.244`):** **100% on-device cable-free
->   autoboot** — the iOS `Boot Omarchy` app (with automatic `0.5 s × 20` startup
->   retry while `boot-omarchy-worker` initializes after Amethyst) launches warm
->   `m1n1` with the full `12.01 MiB` asset (warm `m1n1` + unmodified
->   `s5l8960x-j72.dtb` + C\* `Image.gz` + warm Omarchy initramfs) staged in RAM.
->   Warm `m1n1` (`WARM_AUTOBOOT=3`) offers a 3-second optional USB debug proxy
->   window (`1209:316d`); if no host connects (or no cable is attached),
->   `j72_cstar_autoboot()` plans C\* placement, unpacks the kernel, wakes CPU1,
->   initializes display + `cpufreq`, restores XNU sleep-hook page `0x803bab014`,
->   clears iOS-inherited `D2089`/`CBTL1610` charger latches
->   (`j72_warm_charger_prep()`), and boots 2-core Omarchy-A completely on-device
->   (`43.9 s` end-to-end, probing straight to `1500 mA` `[CDP]` when plugged in).
+> - **Current handoff mode (`V200 / 0.5.247`):** **100% on-device cable-free
+>   native `XBOOTLDR` (`p2`) BLS autoboot** — the iOS `Boot Omarchy` app (with
+>   automatic `0.5 s × 20` startup retry while `boot-omarchy-worker` initializes
+>   after Amethyst) stages only **`1.86 MiB`** (warm `m1n1` + `392 KiB` clean
+>   ANS1 firmware trailer — **zero Linux kernel and zero initramfs in iOS**,
+>   `658 KiB` `.deb`, down 84.5% from V197). Warm `m1n1` (`WARM_AUTOBOOT=3`)
+>   offers a 3-second optional USB debug proxy window (`1209:316d`), then
+>   `j72_cstar_autoboot()` boots ANS1 cleanly (`0x0 -> 0x81 -> 0x1b`), picks the
+>   `orchard-entry ios default` BLS entry from `/dev/asp0n1p2` (`XBOOTLDR`),
+>   loads `linux` + `initrd` + `s5l8960x-j72.dtb` + `options` directly into
+>   C\*-planned DRAM (`~7.3 s`), parks ANS1 via `rtkit_sleep_iop_only()` (keeping
+>   `apple,always-on` `/arm-io/ans` powered on) and re-stages clean cold ANS1
+>   firmware, wakes CPU1, initializes display + `cpufreq` + charger prep
+>   (`j72_warm_charger_prep()`), restores XNU sleep-hook page `0x803bab014`, and
+>   boots 2-core Omarchy-A completely on-device (`+7.7 s` to Linux `switch_root`,
+>   probing straight to `1500 mA` `[CDP]` when plugged in). Packed-RAM assets
+>   (V196/V197) remain supported automatically as a fallback if no `j72_ans1_fw`
+>   trailer is present.
 
 ## Architecture
 
@@ -32,20 +38,23 @@ an **iPad Air 1 Cellular (`iPad4,2` / `J72AP` / Apple A7 `S5L8960X`, iOS
 retained iOS 12.5.7 (16H81) + Amethyst tfp0
   -> Boot Omarchy UIKit app ("Let's goooooo!", auto-boot on open)
   -> local root worker (exact device/asset verification, attempt lock)
-  -> handoff plug-in (stages 12 MiB asset: warm m1n1 + DTB + Image.gz + initramfs, installs wake bridge)
+  -> handoff plug-in (stages 1.86 MiB asset: warm m1n1 + 392 KiB clean ANS1 fw trailer, installs wake bridge)
   -> iOS sleep/wake -> WatchTower/BootROM -> wake bridge
        CPU0 -> image_pa + 0x800 (warm m1n1, preserves XNU TTBR1/TCR/SCTLR/VBAR)
        CPU1 -> image_pa + 0x8fc (_j72_warm_cpu1_entry -> MMU-off j72_warm_cpu1_pen)
   -> warm m1n1 (WARM_AUTOBOOT=3: optional 3 s USB proxy window, then on-device j72_cstar_autoboot()):
-       1. locate_staged_payload(): parses DTB + Image.gz + m1n1_initramfs after _payload_start
-       2. cstar_plan_only(): walks live XNU TTBR1 + anchors -> keep bitmap + zero-overlap placement
-       3. Unpacks Image.gz, sets /chosen + initrd, arms 60 s WD0
-       4. smp_set_wfe_mode(true) + smp_start_secondaries() -> PMGR CPU_START wakes CPU1 into spin_table[1]
-       5. kboot_prepare_dt() + kboot_cstar_k2_finalize() -> reserves m1n1, CPU1 stacks, keep bitmap, C* FDT props
-       6. cpufreq_init() + on-device J72 eDP/ADBE bring-up (Stages 1-5)
-       7. Restores XNU sleep-hook page 0x803bab014 = 0x14000001 + dc_civac/ic_ivau + SHA-256 verify
-       8. j72_warm_charger_prep(): clears D2089 0x0010 bit 2 (INPUT_SUSPEND) + CBTL1610 0x01/0x03 (MUX_ROUTE)
-       9. kboot_boot() -> unmodified 7.4.0-orchard-apple-4k + unmodified s5l8960x-j72.dtb
+       1. locate_staged_ans1_fw() + j72_ans1_prep_from_buf(): restores Bridge 10 + reloads clean ANS1 keeping STKG TLV
+       2. main_storage_init(): ANS1 RTKit boot + IDENTIFY (0x0) -> POWER_DIES (0x81) -> OPEN (0x1b) before LBA0 read
+       3. rust_boot_entry_pick/probe(): picks `orchard-entry ios default` BLS entry from XBOOTLDR (p2)
+       4. cstar_plan_only(): walks live XNU TTBR1 + anchors -> keep bitmap + zero-overlap placement
+       5. rust_boot_entry_load_into(): loads linux + initrd + s5l8960x-j72.dtb + options directly into planned DRAM
+       6. main_storage_shutdown(): rtkit_sleep_iop_only() (~7 ms, zero NAND writes, keeps `ans` powered on) + re-stage clean ANS1 fw
+       7. Unpacks Image.gz, sets /chosen + initrd, arms 60 s WD0
+       8. smp_set_wfe_mode(true) + smp_start_secondaries() -> PMGR CPU_START wakes CPU1 into spin_table[1]
+       9. kboot_prepare_dt() + kboot_cstar_k2_finalize() -> reserves m1n1, CPU1 stacks, keep bitmap, C* FDT props
+      10. cpufreq_init() + on-device J72 eDP/ADBE bring-up (Stages 1-5) + j72_warm_charger_prep()
+      11. Restores XNU sleep-hook page 0x803bab014 = 0x14000001 + dc_civac/ic_ivau + SHA-256 verify
+      12. kboot_boot() -> unmodified 7.4.0-orchard-apple-4k + unmodified s5l8960x-j72.dtb
   -> C* Linux (4K pages, native EL0 FP/SIMD, zero v116 runtime, 2x Cyclone SMP):
        - Unmodified apple-adbe-h4 adopts eDP direct scanout (1536x2048@60 XR24)
        - Warm initramfs: j72-ans1-prep --pmic-prep (WLED + Wi-Fi PMU reset),
@@ -84,19 +93,25 @@ retained iOS 12.5.7 (16H81) + Amethyst tfp0
 
 Start from the Orchard Issue #994 warm `m1n1` branch (`WARM_ENTRY=1` with
 `cstar_loader.c`, `cstar_plan.c`, and J72 `warm_quiesce.c` / `bootargs_j72.c`),
-apply [m1n1-j72-warm-smp.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-warm-smp.patch)
-and [m1n1-j72-cstar-autoboot.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-cstar-autoboot.patch),
-and copy [j72_cstar_autoboot.c](code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.c)
+apply [m1n1-j72-warm-smp.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-warm-smp.patch),
+[m1n1-j72-cstar-autoboot.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-cstar-autoboot.patch),
+and [m1n1-j72-ans1-bls.patch](code/computer-free-boot/cstar-warm-boot/m1n1-j72-ans1-bls.patch)
+(which combines `OrchardLinux/m1n1#75` with A7 warm ANS1 cache maintenance,
+unconditional `0x0 -> 0x81 -> 0x1b` cold-open before UserArea reads, and
+keeping the `apple,always-on` `/arm-io/ans` power domain active across
+`rtkit_sleep_iop_only()`), and copy [j72_cstar_autoboot.c](code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.c)
 and [j72_cstar_autoboot.h](code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.h)
 into `src/`. Neither file contains any hardcoded partition UUID or iOS-build
-physical address: `root=...` is extracted dynamically from the staged
-`chosen.bootargs=` component, and post-SMP sleep-hook restore sites are
-supplied via a local private `CSTAR_J72_HOOK_RESTORE_HEADER` (fail-closed if
+physical address: `options` are read dynamically from the BLS entry on
+`XBOOTLDR` (`p2`) (or `root=...` from staged `chosen.bootargs=` in fallback
+mode), and post-SMP sleep-hook restore sites are supplied via a local private
+`CSTAR_J72_HOOK_RESTORE_HEADER` (fail-closed if
 `J72_ENTRY_FLAG_HOOK_RESTORE_NEEDED` is set without sites):
 
 ```sh
 git apply code/computer-free-boot/cstar-warm-boot/m1n1-j72-warm-smp.patch
 git apply code/computer-free-boot/cstar-warm-boot/m1n1-j72-cstar-autoboot.patch
+git apply code/computer-free-boot/cstar-warm-boot/m1n1-j72-ans1-bls.patch
 cp code/computer-free-boot/cstar-warm-boot/j72_cstar_autoboot.[ch] src/
 
 make \
@@ -111,19 +126,20 @@ Verify the compiled ELF before packaging:
 - `_start` is at offset `0x800`.
 - `_j72_warm_cpu1_entry` is at exact offset **`0x8fc`** (matching the wake
   bridge secondary jump target `[bridge_result + 120]`).
-- `_end == _payload_start == size(build/m1n1.bin)` (`0x150000` / `1,376,256` B),
+- `_end == _payload_start == size(build/m1n1.bin)` (`0x154000` / `1,392,640` B),
   so appended components land immediately at `_payload_start` beyond `.bss` and
   the stack.
 - `j72_warm_cpu1_pen` contains **zero FP/SIMD instructions**, **zero
   `cpacr_el1` writes**, and programs CPU1's `SYS_IMP_APL_ACC_CFG` and
   `SYS_IMP_APL_CYC_OVRD` to match CPU0 so Linux `WFI` never deep-sleeps CPU1.
 
-Pack the full 10-component asset (`build/m1n1.bin` + 64 B zero logo + bootargs
-+ unmodified `s5l8960x-j72.dtb` + `Image.gz` + `m1n1_initramfs` 18-byte header
-+ warm C\* Omarchy initramfs; total `~12.01 MiB`, well within the 16 MiB
-`0x80c000000..0x80d000000` staged prefix) into your on-device `Boot Omarchy`
-iOS package, updating `boot_identity` with the exact loader and DTB hashes and
-keeping a known-good rollback `.deb` pinned on iOS.
+For **native `XBOOTLDR` (`p2`) BLS boot (`V200`)**, pack only `build/m1n1.bin`,
+the 64 B logo placeholder, bootargs/DTB identity components, and the 16-byte
+`j72_ans1_fw\0` + `<le32 len>` header followed by your locally extracted clean
+ANS1 firmware (`~1.86 MiB` total, `~658 KiB` `.deb`), and stage your kernel,
+initramfs, DTB, and `/boot/loader/entries/omarchy-a-j72-cstar-7.4.0.conf`
+(carrying `orchard-entry ios default`) on `/boot` (`XBOOTLDR`, `/dev/asp0n1p2`).
+Keep a known-good rollback `.deb` pinned on iOS.
 
 ## Step 2: Prepare `7.4.0-orchard-apple-4k` modules and warm `asp.ko`
 
